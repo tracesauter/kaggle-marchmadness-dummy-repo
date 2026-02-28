@@ -1,0 +1,73 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb  # optional - remove this line if you plan to use notebooks
+
+# Data - ignore CSVs but keep folder via .gitkeep
+data/*.csv
+data/*.parquet
+data/*.feather
+data/*.pkl
+data/*.zip
+# If Kaggle ever gives you other formats:
+data/*.json
+# Keep the folder itself tracked via .gitkeep
+
+# Ruff
+.ruff_cache/*
+
+# Model artifacts / outputs (these can get large)
+*.pt
+*.pth
+*.ckpt
+checkpoints/
+runs/
+outputs/
+
+# LaTeX build artifacts (keep .tex source, ignore compilation output)
+latex_documentation/*.pdf
+latex_documentation/*.aux
+latex_documentation/*.log
+latex_documentation/*.out
+latex_documentation/*.toc
+latex_documentation/*.fls
+latex_documentation/*.fdb_latexmk
+latex_documentation/*.synctex.gz
+latex_documentation/*.bbl
+latex_documentation/*.blg
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Claude Code - keep CLAUDE.md, ignore local settings
+.claude/settings.local.json
+
+# Environment variables / secrets
+.env
+*.env.*
+
+# Weights & Biases / MLflow / experiment tracking
+wandb/
+mlruns/
+.mlflow/

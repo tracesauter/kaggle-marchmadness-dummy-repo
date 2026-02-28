@@ -1,0 +1,350 @@
+================================================================================
+DATASET CONSTRUCTION STRATEGY FOR REGULAR-SEASON GAME MODELS
+March Madness 2026 Kaggle Competition
+================================================================================
+
+PURPOSE
+-------
+This document describes how to construct a tabular dataset suitable for the
+Stage 1 in-season models (collaborative filtering, tree ensembles, ELO). These
+models are trained on regular-season games from a single season to produce team-
+level features and probability estimates that feed the Stage 2 tournament model.
+
+The fundamental principle: every feature used to describe a game must have been
+observable BEFORE that game was played. No information from the game being
+predicted — or any future game — may appear as an input.
+
+
+================================================================================
+1. UNIT OF ANALYSIS
+================================================================================
+
+The primary unit is a GAME-PAIR ROW: one row per (Season, DayNum, TeamA, TeamB)
+representing a matchup, along with the outcome. The row encodes:
+
+  - Pre-game features for Team A (based on all games played before this one in
+    the current season)
+  - Pre-game features for Team B (same)
+  - Contextual features (home/away/neutral, DayNum, conference matchup, etc.)
+  - Target: did Team A win? (binary), or point differential (continuous)
+
+For tree ensemble models predicting point differential and total points, the
+continuous target is preferred. For probability models, use binary win/loss.
+
+Two complementary row orientations exist and are both useful:
+
+  a) SYMMETRIC PAIR: produce one row with features for both teams side by side,
+     labeled so Team A is always the home team (or alphabetically lower ID if
+     neutral). Use for tree ensembles.
+
+  b) ASYMMETRIC PAIR: produce two rows per game — one from each team's
+     perspective. Features are the same but the "focal team" and "opponent"
+     swap. Use for collaborative filtering loss construction.
+
+
+================================================================================
+2. TEMPORAL SPLIT WITHIN A SEASON
+================================================================================
+
+Within a single season, games are ordered by DayNum (0–132). The temporal split:
+
+  - Training games:   DayNum ≤ split_day_train  (e.g., DayNum ≤ 90)
+  - Validation games: split_day_train < DayNum ≤ split_day_val (e.g., 91–110)
+  - Test games:       DayNum > split_day_val  (e.g., 111–132)
+
+For each game in validation/test, features are computed ONLY from games that
+preceded it (DayNum strictly less than the game's DayNum). This is a rolling
+window over the season.
+
+Recommended split days (chosen so each split gets ~30% of the season):
+  - Training:   DayNum 1–90   (~first 60% of regular season)
+  - Validation: DayNum 91–110 (~15% of regular season)
+  - Test:       DayNum 111–132 (~25% of regular season, including conference tourneys)
+
+Conference tournament games (DayNum 120–133) are included as test data —
+they help bridge to tournament prediction, but are excluded from feature
+computation windows used for training/validation.
+
+
+================================================================================
+3. ROLLING SEASON FEATURES PER TEAM
+================================================================================
+
+For each game G in season S played on DayNum D, compute team statistics using
+only games played in season S with DayNum < D.
+
+Minimum games threshold: require at least 3 prior games before including a row
+in the training/validation/test set. This avoids extremely noisy early-season
+estimates.
+
+--- 3a. BASIC STATISTICS (from compact results) ---
+
+  Offensive:
+    - Points per game (mean)
+    - Points variance / std dev
+    - Win rate (overall, home, away, neutral)
+    - Average margin of victory (conditional on win)
+    - Average margin of defeat (conditional on loss)
+
+  Defensive:
+    - Points allowed per game (mean)
+    - Points allowed std dev
+
+  Combined:
+    - Net point differential per game
+    - Pythagorean win expectancy = (pts_scored^e) / (pts_scored^e + pts_allowed^e)
+      where e ≈ 10.25 for college basketball (calibrate empirically)
+    - Strength of schedule proxy: mean opponent win rate
+
+  Recent form (last K games, e.g. K=5, K=10):
+    - Win rate over last K games
+    - Mean point differential over last K games
+    - Momentum indicator (positive trend in margins)
+
+--- 3b. BOX SCORE STATISTICS (from detailed results, available 2003+/2010+) ---
+
+  Shooting efficiency:
+    - FG%  = FGM / FGA
+    - 3P%  = FGM3 / FGA3
+    - FT%  = FTM / FTA
+    - eFG% = (FGM + 0.5 * FGM3) / FGA
+    - TS%  = PTS / (2 * (FGA + 0.44 * FTA))
+
+  Four Factors (Dean Oliver):
+    - Offensive: eFG%, TOV% = TO/(FGA+0.44*FTA+TO), OREB% = OR/(OR+opp_DR), FT rate = FTA/FGA
+    - Defensive: opponent versions of the above
+
+  Possession-adjusted stats (per-100-possessions):
+    - Possessions ≈ FGA - OR + TO + 0.44 * FTA
+    - Offensive rating = 100 * PTS / possessions
+    - Defensive rating = 100 * opp_PTS / opp_possessions
+
+  Pace:
+    - Average possessions per 40 minutes (game duration normalizer)
+
+--- 3c. SCHEDULE CONTEXT ---
+
+  - Home/away/neutral game rate (proportion of games at each venue type)
+  - Conference vs. non-conference win rate
+  - Quadrant record (based on opponent quality at time of game):
+    Quadrant 1: home vs. top-30 RPI, neutral vs. top-50, away vs. top-75
+    Quadrant 2: home vs. 31-75, neutral vs. 51-100, away vs. 76-135
+    (Use Massey ordinals for opponent quality proxy)
+
+
+================================================================================
+4. MASSEY ORDINALS FEATURES
+================================================================================
+
+The MMasseyOrdinals.csv file contains ~60 different ranking systems updated
+throughout the season. These provide powerful pre-computed signals.
+
+For each game G on DayNum D, the most recent ordinal rankings with
+RankingDayNum ≤ D - 1 are attached per team.
+
+Feature construction:
+  - For each ranking system S: team_rank_S, opponent_rank_S, rank_diff_S
+  - Aggregate across systems: median rank, mean rank, rank percentile
+  - Pre-tournament snapshot: use the final ranking before DayNum 132
+  - For tournament model: use rankings as of Selection Sunday (DayNum 132)
+
+Key ranking systems to include (cover diverse methodologies):
+  - Sagarin (multiple variants)
+  - Pomeroy / KenPom-style (if present)
+  - BPI, RPI proxies
+  - Ensemble aggregate (average rank across all systems)
+
+
+================================================================================
+5. ELO FEATURES
+================================================================================
+
+ELO ratings are computed sequentially over the season, updating after each game.
+For game G on DayNum D between Team A (ELO = R_A) and Team B (ELO = R_B):
+
+  - Pre-game feature: R_A - R_B  (raw ELO differential)
+  - Pre-game feature: win_prob_A = 1 / (1 + 10^(-K * (R_A - R_B)))
+    where K is calibrated per-season (typical K ≈ 20–30 for college basketball)
+  - Home court adjustment: add +100 ELO points to the home team before computing
+    win_prob, then remove for rating update
+
+ELO is computed separately for each season (reset each season, or carry over a
+fraction of the prior season's rating — experiment with both).
+
+
+================================================================================
+6. SEED-RELATED FEATURES (for games occurring after Selection Sunday)
+================================================================================
+
+Tournament seed is available only after DayNum 132. For regular-season models,
+do NOT use seed as a feature.
+
+However, in the Stage 2 tournament model, seed features become central:
+  - NumericSeed (1–16)
+  - SeedRegion (W/X/Y/Z)
+  - SeedDiff between opponents
+
+
+================================================================================
+7. OPPONENT FEATURES
+================================================================================
+
+Mirror all Team features with the prefix "opp_":
+  - opp_win_rate, opp_pts_per_game, opp_elo, opp_rank_sagarin, etc.
+
+This creates a symmetric representation where swapping team/opponent columns
+and flipping the target should produce an equivalent row (useful for validation
+and as a data augmentation check).
+
+
+================================================================================
+8. INTERACTION & MATCHUP FEATURES
+================================================================================
+
+In addition to side-by-side team features, compute matchup-level features:
+
+  - elo_diff = team_elo - opp_elo
+  - pts_per_game_diff = team_ppg - opp_ppg
+  - net_rating_diff = team_net_rating - opp_net_rating
+  - quadrant_wins_diff
+  - off_rating_vs_opp_def_rating  (offensive rating vs. opponent defensive rating)
+  - home_indicator: +1 (team is home), -1 (team is away), 0 (neutral)
+  - conference_game: binary indicator
+  - strength_of_schedule_diff
+
+
+================================================================================
+9. SEASON-LEVEL AGGREGATION (for Stage 2 inputs)
+================================================================================
+
+After the regular season concludes (DayNum ≤ 132), collapse rolling features
+into season-level summaries for each team. These become the feature vector
+for the Stage 2 tournament model:
+
+  - Use the FINAL rolling window value (all regular season games included)
+  - Include final Massey ordinal rankings as of Day 132
+  - Include conference tournament performance (DayNum 120–133):
+    games played, wins, losses, net margin in conf tourney
+  - Include final ELO rating and end-of-season Pythagorean win expectancy
+
+
+================================================================================
+10. DATA SCHEMA (COLUMN NAMING CONVENTION)
+================================================================================
+
+Prefix columns consistently:
+
+  team_*      : statistics for the focal team
+  opp_*       : statistics for the opponent team
+  diff_*      : team - opp difference
+  matchup_*   : true interaction features (not simple differences)
+  ctx_*       : contextual game features (home, neutral, day, conference)
+  target_*    : label columns (win/loss, point diff, total points)
+
+Target columns:
+  target_win          : 1 if focal team won, 0 otherwise
+  target_point_diff   : focal_team_score - opponent_score (can be negative)
+  target_total_pts    : focal_team_score + opponent_score
+
+
+================================================================================
+11. CONSTRUCTION ALGORITHM (PSEUDOCODE)
+================================================================================
+
+for season in training_seasons:
+
+    games = load_regular_season_compact(season)          # DayNum 0–132
+    games_detailed = load_regular_season_detailed(season) # if available
+
+    for each game G in games sorted by DayNum:
+
+        # prior games within this season only
+        prior = games[games.DayNum < G.DayNum]
+
+        team_stats_A = compute_rolling_stats(team=G.WTeamID, prior=prior, detailed=prior_detailed)
+        team_stats_B = compute_rolling_stats(team=G.LTeamID, prior=prior, detailed=prior_detailed)
+
+        elo_A = elo_ratings[G.WTeamID]   # updated after each prior game
+        elo_B = elo_ratings[G.LTeamID]
+
+        massey_A = get_massey_snapshot(season, day=G.DayNum - 1, team=G.WTeamID)
+        massey_B = get_massey_snapshot(season, day=G.DayNum - 1, team=G.LTeamID)
+
+        row = {
+            "Season": season,
+            "DayNum": G.DayNum,
+            "TeamA": G.WTeamID,    # or lower ID for canonical form
+            "TeamB": G.LTeamID,
+            **prefix("team_", team_stats_A),
+            **prefix("opp_",  team_stats_B),
+            **compute_diff_features(team_stats_A, team_stats_B),
+            **compute_matchup_features(G, elo_A, elo_B, massey_A, massey_B),
+            "target_win": 1,       # WTeamID always wins in source data
+            "target_point_diff": G.WScore - G.LScore,
+            "target_total_pts": G.WScore + G.LScore,
+        }
+
+        # append symmetric row with A/B swapped and target_win=0
+        dataset.append(row)
+        dataset.append(swap_and_flip(row))
+
+        # update ELO after game
+        update_elo(G.WTeamID, G.LTeamID, G.WScore, G.LScore)
+
+
+================================================================================
+12. DATA LEAKAGE SAFEGUARDS
+================================================================================
+
+Explicit checks to run before model training:
+
+  1. Feature computation window strictly uses DayNum < game DayNum (not ≤).
+  2. ELO and rolling stats are initialized fresh each season (no cross-season
+     leakage unless a carry-over fraction is deliberately tuned and documented).
+  3. No tournament outcomes (DayNum ≥ 134) included in any training feature.
+  4. Massey ordinals filtered to RankingDayNum ≤ DayNum - 1.
+  5. Opponent strength features use opponent's stats computed from games prior
+     to the current game — NOT the opponent's full-season stats.
+  6. For the holdout seasons: Stage 1 model is fit independently on the holdout
+     season's regular season data, generating features ONLY from that season's
+     prior games.
+
+
+================================================================================
+13. RECOMMENDED FEATURE IMPORTANCE PRUNING
+================================================================================
+
+After initial model fitting:
+  - Use SHAP values or permutation importance to identify uninformative features.
+  - Drop features with near-zero importance that add noise and slow training.
+  - Check for multicollinearity among related stats (e.g., FG% and TS%).
+  - Prefer fewer, interpretable, independent features over hundreds of correlated ones.
+
+Primary high-signal features likely to survive pruning (based on basketball analytics literature):
+  - elo_diff
+  - net_rating_diff
+  - eFG% differential
+  - TOV% differential
+  - OREB% differential
+  - Aggregate Massey rank differential
+  - win_rate_diff (recent form)
+  - home_indicator
+  - Pythagorean win expectancy differential
+
+
+================================================================================
+14. IMPLEMENTATION FILES
+================================================================================
+
+  src/features/rolling_stats.py     — per-team rolling stat computation
+  src/features/elo.py                — ELO update and snapshot logic
+  src/features/massey.py             — Massey ordinal snapshot extraction
+  src/features/dataset_builder.py   — orchestrates game-level row construction
+  src/data_loading.py                — foundation loader (already implemented)
+  src/models/tree_ensembles.py       — consumes the tabular dataset
+  src/models/collaborative_filtering.py — uses symmetric pair format
+  src/models/elo.py                  — wraps ELO model with sklearn-compatible API
+
+================================================================================
+END OF DOCUMENT
+================================================================================
