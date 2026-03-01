@@ -762,8 +762,8 @@ if __name__ == "__main__":
         f"Women's teams:                          {len(data_holder.march_madness_data.w_teams):>9,}"
     )
     print(
-        f"Seasons (men):                          {data_holder.march_madness_data.m_seasons['Season'].min()}–{data_holder.march_madness_data.m_seasons['Season'].max()}"
+        f"Seasons (men):                          {data_holder.march_madness_data.m_seasons['Season'].min()}-{data_holder.march_madness_data.m_seasons['Season'].max()}"
     )
     print(
-        f"Seasons (women):                        {data_holder.march_madness_data.w_seasons['Season'].min()}–{data_holder.march_madness_data.w_seasons['Season'].max()}"
+        f"Seasons (women):                        {data_holder.march_madness_data.w_seasons['Season'].min()}-{data_holder.march_madness_data.w_seasons['Season'].max()}"
     )

@@ -46,22 +46,22 @@ Two complementary row orientations exist and are both useful:
 2. TEMPORAL SPLIT WITHIN A SEASON
 ================================================================================
 
-Within a single season, games are ordered by DayNum (0–132). The temporal split:
+Within a single season, games are ordered by DayNum (0-132). The temporal split:
 
   - Training games:   DayNum ≤ split_day_train  (e.g., DayNum ≤ 90)
-  - Validation games: split_day_train < DayNum ≤ split_day_val (e.g., 91–110)
-  - Test games:       DayNum > split_day_val  (e.g., 111–132)
+  - Validation games: split_day_train < DayNum ≤ split_day_val (e.g., 91-110)
+  - Test games:       DayNum > split_day_val  (e.g., 111-132)
 
 For each game in validation/test, features are computed ONLY from games that
 preceded it (DayNum strictly less than the game's DayNum). This is a rolling
 window over the season.
 
 Recommended split days (chosen so each split gets ~30% of the season):
-  - Training:   DayNum 1–90   (~first 60% of regular season)
-  - Validation: DayNum 91–110 (~15% of regular season)
-  - Test:       DayNum 111–132 (~25% of regular season, including conference tourneys)
+  - Training:   DayNum 1-90   (~first 60% of regular season)
+  - Validation: DayNum 91-110 (~15% of regular season)
+  - Test:       DayNum 111-132 (~25% of regular season, including conference tourneys)
 
-Conference tournament games (DayNum 120–133) are included as test data —
+Conference tournament games (DayNum 120-133) are included as test data —
 they help bridge to tournament prediction, but are excluded from feature
 computation windows used for training/validation.
 
@@ -164,7 +164,7 @@ For game G on DayNum D between Team A (ELO = R_A) and Team B (ELO = R_B):
 
   - Pre-game feature: R_A - R_B  (raw ELO differential)
   - Pre-game feature: win_prob_A = 1 / (1 + 10^(-K * (R_A - R_B)))
-    where K is calibrated per-season (typical K ≈ 20–30 for college basketball)
+    where K is calibrated per-season (typical K ≈ 20-30 for college basketball)
   - Home court adjustment: add +100 ELO points to the home team before computing
     win_prob, then remove for rating update
 
@@ -180,7 +180,7 @@ Tournament seed is available only after DayNum 132. For regular-season models,
 do NOT use seed as a feature.
 
 However, in the Stage 2 tournament model, seed features become central:
-  - NumericSeed (1–16)
+  - NumericSeed (1-16)
   - SeedRegion (W/X/Y/Z)
   - SeedDiff between opponents
 
@@ -223,7 +223,7 @@ for the Stage 2 tournament model:
 
   - Use the FINAL rolling window value (all regular season games included)
   - Include final Massey ordinal rankings as of Day 132
-  - Include conference tournament performance (DayNum 120–133):
+  - Include conference tournament performance (DayNum 120-133):
     games played, wins, losses, net margin in conf tourney
   - Include final ELO rating and end-of-season Pythagorean win expectancy
 
@@ -253,7 +253,7 @@ Target columns:
 
 for season in training_seasons:
 
-    games = load_regular_season_compact(season)          # DayNum 0–132
+    games = load_regular_season_compact(season)          # DayNum 0-132
     games_detailed = load_regular_season_detailed(season) # if available
 
     for each game G in games sorted by DayNum:
