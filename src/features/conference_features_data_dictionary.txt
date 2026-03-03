@@ -1,0 +1,165 @@
+Conference & Clutch Features — Data Dictionary
+================================================
+
+Source module: src/features/conference_features.py
+
+These features capture conference tournament performance and a team's ability
+to win in high-stakes / close-game situations ("X-factor"). They provide
+contextual signals for the Stage 2 tournament prediction meta-model beyond
+what the Stage 1 models (ELO, collaborative filtering, tree ensembles)
+capture.
+
+
+Feature Descriptions
+--------------------
+
+Season (int, 1985–2026)
+    Season identifier. The year in which the tournament is played.
+
+TeamID (int, 1000–1999 for men, 3000–3999 for women)
+    Team identifier. Every team active in the given season has one row.
+
+
+--- Clutch / "X-Factor" Features ---
+
+close_game_win_rate (float in [0, 1], or NaN)
+    Fraction of close games (margin <= 4 points) that the team won, across
+    all regular-season and conference tournament games in the season.
+    NaN if the team played zero close games.
+    RATIONALE: Teams that consistently win close games demonstrate mental
+    toughness, late-game execution, and composure under pressure — qualities
+    that matter disproportionately in single-elimination tournaments where
+    many games are competitive.
+
+close_game_count (int, >= 0)
+    Number of close games (margin <= 4 points) the team played. Provides
+    context for close_game_win_rate: a 0.80 rate over 10 games is more
+    meaningful than over 2.
+    RATIONALE: Serves as a reliability indicator for close_game_win_rate.
+    Also signals how often a team finds itself in competitive situations.
+
+
+--- Conference Tournament Performance Features ---
+
+conf_tourney_games_played (float, >= 0, or NaN)
+    Number of conference tournament games the team played. NaN for seasons
+    without conference tournament data or teams not in a conference tournament.
+    RATIONALE: More games = deeper run. A team that played 4 conference
+    tournament games reached at minimum the semifinals.
+
+conf_tourney_win_rate (float in [0, 1], or NaN)
+    Win rate in conference tournament games. NaN if the team did not
+    participate or no data is available.
+    RATIONALE: Conference tournament win rate reflects end-of-season form
+    in a tournament environment most similar to March Madness.
+
+conf_tourney_margin_avg (float, or NaN)
+    Average point margin across all conference tournament games. Positive
+    values mean the team outscored opponents on average.
+    RATIONALE: Captures not just wins/losses but dominance level in the
+    conference tournament, which signals readiness for the NCAA tournament.
+
+
+--- Regular Season Baseline ---
+
+reg_season_margin_avg (float, or NaN)
+    Average point margin across all regular-season games EXCLUDING conference
+    tournament games. Provides a baseline for measuring the tournament
+    performance delta.
+    RATIONALE: Needed as the denominator for the momentum/uplift signal.
+
+
+--- Momentum / Performance Uplift ---
+
+conf_tourney_vs_reg_margin_delta (float, or NaN)
+    conf_tourney_margin_avg minus reg_season_margin_avg. Positive values
+    mean the team performed BETTER in the conference tournament than during
+    the regular season.
+    RATIONALE: This is a momentum signal. Teams that elevate their play in
+    the conference tournament may carry that momentum into March Madness.
+    It also captures "peaking at the right time" — a well-known phenomenon
+    in tournament sports.
+
+
+--- Conference Tournament Placement Indicators ---
+
+won_conf_tourney (int 0/1, or NaN)
+    1 if the team won their conference tournament championship. NaN for
+    seasons without data or teams not in any conference tournament.
+    RATIONALE: Conference champions earn automatic NCAA tournament bids and
+    have proven they can win consecutive elimination games. Historically,
+    conference tournament champions from mid-major conferences have been
+    some of the most dangerous Cinderellas.
+
+conf_tourney_runner_up (int 0/1, or NaN)
+    1 if the team lost in the conference championship game.
+    RATIONALE: Runner-ups also demonstrated deep postseason runs and may
+    receive at-large NCAA tournament bids. Their championship game loss
+    is informative about near-miss quality.
+
+conf_tourney_semifinalist (int 0/1, or NaN)
+    1 if the team lost in the conference tournament semifinal (3rd or 4th
+    place). A team can only be flagged as semifinalist if they are NOT
+    the champion or runner-up.
+    RATIONALE: Semifinalists reached late rounds but fell short. Combined
+    with conf_standing_rank, this helps identify teams that may have
+    over- or under-performed relative to regular-season expectations.
+
+conf_tourney_placement (int 1/2/3, or NaN)
+    Ordinal placement: 1 = champion, 2 = runner-up, 3 = semifinalist.
+    NaN for teams not identified as any of the above (eliminated earlier
+    or no conference tournament data).
+    RATIONALE: Provides a single ordinal ranking for conference tournament
+    depth, useful as a numeric feature for gradient-boosted or neural models.
+
+
+--- Conference Standing & Overperformance ---
+
+conf_standing_rank (int, >= 1, or NaN)
+    Team's rank within their conference based on in-conference regular-season
+    games only (conference tournament games excluded). 1 = best win rate.
+    Ties receive the same rank (method='min').
+    RATIONALE: Establishes regular-season expectations within the conference.
+    Combined with tournament placement, reveals whether a team exceeded or
+    fell short of expectations in the conference tournament.
+
+conf_tourney_overperformance (float, or NaN)
+    conf_standing_rank minus conf_tourney_placement. Positive values mean
+    the team did BETTER in the conference tournament than their regular-season
+    standing would predict (e.g., ranked 10th but won the tournament = +9).
+    Negative values mean the team underperformed.
+    RATIONALE: This is the core "X-factor" signal. Teams that overperform in
+    conference tournaments — especially those seeded lower — have demonstrated
+    they can beat higher-ranked opponents in elimination settings, which is
+    exactly what March Madness requires.
+
+
+Data Availability Notes
+-----------------------
+
+- Conference tournament game data (MConferenceTourneyGames, WConferenceTourneyGames):
+    Men: 2001–2025
+    Women: 2002–2025
+  For seasons outside these ranges, all conference tournament features are NaN.
+
+- Regular season compact results (used for close-game features):
+    Men: 1985–2026
+    Women: 1998–2026
+  Close-game features are available for all seasons with regular-season data.
+
+- Season 2026: As of data freeze (Feb 4, 2026), no conference tournament data
+  is available. Conference tournament features will be NaN; close-game and
+  regular-season features are computed from available regular-season games.
+
+- COVID 2020: Several conference tournaments were cancelled partway through.
+  For conferences with incomplete tournaments (detected by multiple games on
+  the final day), placement features are NaN but performance features
+  (games_played, win_rate, margin_avg) are still computed from games that
+  were actually played.
+
+- Independent teams ("ind" conference): Have no conference tournament and no
+  in-conference opponents. All conference-related features are NaN; close-game
+  features are still computed from their full schedule.
+
+- Close-game threshold: Defaults to 4 points. Configurable via the
+  close_game_threshold parameter on ConferenceFeatureBuilder.
