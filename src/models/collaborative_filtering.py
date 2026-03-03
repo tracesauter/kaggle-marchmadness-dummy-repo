@@ -64,6 +64,8 @@ _TIE_VALUE: float = 0.50
 _HOME_COURT_ADJUSTMENT: float = 0.005
 _DIAGONAL_WEIGHT: float = 3.0
 
+_SYMMETRY_LAMBDA: float = 0.1
+
 _EMBEDDING_DIMS: list[int] = [4, 5, 6, 7]
 _DEFAULT_LR: float = 1e-3
 _EARLY_STOPPING_PATIENCE: int = 50
@@ -406,6 +408,10 @@ class _TrainingEngine:
         Maximum training epochs per configuration.
     patience:
         Early-stopping patience (number of epochs without improvement).
+    symmetry_lambda:
+        Weight of the symmetry regularisation penalty.  The penalty is the
+        mean of ``|pred(i,j) + pred(j,i) - 1|`` over the full n×n matrix,
+        encouraging P(i beats j) + P(j beats i) ≈ 1.
     device:
         PyTorch device string.
     """
@@ -416,12 +422,14 @@ class _TrainingEngine:
         lr: float = _DEFAULT_LR,
         max_epochs: int = _MAX_EPOCHS,
         patience: int = _EARLY_STOPPING_PATIENCE,
+        symmetry_lambda: float = _SYMMETRY_LAMBDA,
         device: str = "cpu",
     ) -> None:
         self._embedding_dims = embedding_dims or list(_EMBEDDING_DIMS)
         self._lr = lr
         self._max_epochs = max_epochs
         self._patience = patience
+        self._symmetry_lambda = symmetry_lambda
         self._device = torch.device(device)
 
     # ---- public -----------------------------------------------------------
@@ -671,7 +679,9 @@ class _TrainingEngine:
             optimizer.zero_grad()
 
             pred = model()
-            loss = self._compute_bce(pred, target, mask, weights)
+            bce = self._compute_bce(pred, target, mask, weights)
+            sym_pen = self._compute_symmetry_penalty(pred)
+            loss = bce + self._symmetry_lambda * sym_pen
             loss.backward()
             optimizer.step()
 
@@ -686,9 +696,11 @@ class _TrainingEngine:
                 model.eval()
                 with torch.no_grad():
                     val_pred = model()
-                    v_loss = self._compute_bce(
+                    v_bce_raw = self._compute_bce(
                         val_pred, val_target, val_mask, val_weights
                     )
+                    v_sym = self._compute_symmetry_penalty(val_pred)
+                    v_loss = v_bce_raw + self._symmetry_lambda * v_sym
                 v_bce = v_loss.item()
 
                 if v_bce < best_val_bce:
@@ -753,6 +765,16 @@ class _TrainingEngine:
         masked_bce = bce_all[mask]
         masked_w = weights[mask]
         return (masked_bce * masked_w).sum() / masked_w.sum()
+
+    @staticmethod
+    def _compute_symmetry_penalty(predictions: torch.Tensor) -> torch.Tensor:
+        """Mean absolute symmetry violation over the full n×n matrix.
+
+        Computes ``mean(|P(i,j) + P(j,i) - 1|)`` across all (i, j) pairs.
+        This encourages P(i beats j) + P(j beats i) ≈ 1 and, as a side
+        effect, pulls diagonal entries toward 0.5.
+        """
+        return (predictions + predictions.T - 1.0).abs().mean()
 
     @staticmethod
     def _compute_game_accuracy(
