@@ -4,7 +4,7 @@ neural_collaborative_filtering.py — Stage 1 neural collaborative filtering for
 This module provides:
   - CompactFeatureBuilder: builds per-team features from compact results only
     (used when detailed box-score data is unavailable).
-  - RegularizedMLP: nn.Module subclass with built-in L2 penalty tracking for MLP weights and team embedding biases.
+  - RegularizedMLP: nn.Module subclass with built-in L2 weight penalty tracking.
   - NeuralCollaborativeFilteringModel: PyTorch nn.Module that derives row/column
     team embeddings via two MLPs applied to observable features, then produces
     an n×n win-probability matrix.
@@ -78,9 +78,8 @@ _LOG_EVERY: int = 25
 # NCF-specific constants.
 _L2_LAMBDA: float = 1.5e-4
 _L2_LAMBDA_COMPACT: float = 4e-4
-_FIRST_LAYER_L2_LAMBDA_MULTIPLIER: float = (
-    3.0  # Heavier penalty on first layer weights.
-)
+_FIRST_LAYER_L2_MULTIPLIER: float = 3.0  # Heavier penalty on first layer weights.
+_TEAM_EMBEDDING_L2_MULTIPLIER: float = 0.5  # Lighter penalty on team biases.
 _DETAILED_MIN_SEASON: dict[str, int] = {"M": 2003, "W": 2010}
 _MIN_GAMES: int = 3
 
@@ -255,7 +254,10 @@ class RegularizedMLP(nn.Module):
         return self.fc3(h)
 
     def l2_weight_penalty(self) -> torch.Tensor:
-        """Sum of squared Frobenius norms of weight matrices (not biases).
+        """Weighted sum of squared Frobenius norms of weight matrices (not biases).
+
+        The first layer receives a heavier penalty (``_FIRST_LAYER_L2_MULTIPLIER``×)
+        to discourage large weights on the raw-feature projection.
 
         Returns
         -------
@@ -263,7 +265,7 @@ class RegularizedMLP(nn.Module):
             Scalar penalty value.
         """
         return (
-            _FIRST_LAYER_L2_LAMBDA_MULTIPLIER * self.fc1.weight.pow(2).sum()
+            _FIRST_LAYER_L2_MULTIPLIER * self.fc1.weight.pow(2).sum()
             + self.fc2.weight.pow(2).sum()
             + self.fc3.weight.pow(2).sum()
         )
@@ -281,7 +283,9 @@ class NeuralCollaborativeFilteringModel(nn.Module):
 
         R = MLP_row(team_features)       # (n_teams, k)
         C = MLP_col(team_features)       # (n_teams, k)
-        logits = R @ C^T + conf_row_bias[team_confs] + conf_col_bias[team_confs]^T
+        logits = R @ C^T
+                 + conf_row_bias[team_confs] + conf_col_bias[team_confs]^T
+                 + team_row_bias + team_col_bias^T
         output = tanh(logits) * 0.5 + 0.5
 
     Parameters
@@ -291,7 +295,8 @@ class NeuralCollaborativeFilteringModel(nn.Module):
     n_conferences:
         Number of unique conferences (including an ``UNKNOWN`` bucket).
     n_teams:
-        Number of teams (defines the size of the output matrix).
+        Number of teams (defines the size of the output matrix and team
+        bias embeddings).
     embedding_dim:
         Dimensionality of team embeddings (*k*).
     team_conf_indices:
@@ -316,6 +321,7 @@ class NeuralCollaborativeFilteringModel(nn.Module):
         self.team_col_bias = nn.Embedding(n_teams, 1)
 
         self.register_buffer("team_conf_indices", team_conf_indices)
+        self.register_buffer("team_indices", torch.arange(n_teams, dtype=torch.long))
 
         nn.init.zeros_(self.conf_row_bias.weight)
         nn.init.zeros_(self.conf_col_bias.weight)
@@ -351,12 +357,8 @@ class NeuralCollaborativeFilteringModel(nn.Module):
 
         row_bias = self.conf_row_bias(self.team_conf_indices)  # (n, 1)
         col_bias = self.conf_col_bias(self.team_conf_indices)  # (n, 1)
-        team_row_bias = self.team_row_bias(
-            torch.arange(R.size(0), device=R.device)
-        )  # (n, 1)
-        team_col_bias = self.team_col_bias(
-            torch.arange(C.size(0), device=C.device)
-        )  # (n, 1)
+        team_row_bias = self.team_row_bias(self.team_indices)  # (n, 1)
+        team_col_bias = self.team_col_bias(self.team_indices)  # (n, 1)
         logits = (
             logits + row_bias + col_bias.T + team_row_bias + team_col_bias.T
         )  # (n, n)
@@ -364,20 +366,26 @@ class NeuralCollaborativeFilteringModel(nn.Module):
         return torch.tanh(logits) * 0.5 + 0.5
 
     def l2_penalty(self) -> torch.Tensor:
-        """Sum of L2 weight penalties from both MLPs.
+        """L2 penalty over MLP weights and team bias embeddings.
+
+        MLP weight penalties include the first-layer multiplier (see
+        ``RegularizedMLP.l2_weight_penalty``).  Team bias embeddings
+        receive a lighter penalty (``_TEAM_EMBEDDING_L2_MULTIPLIER``×).
+        Conference bias embeddings are **not** regularised.
 
         Returns
         -------
         torch.Tensor
             Scalar penalty.
         """
-        team_row_embedding_l2 = self.team_row_bias.weight.pow(2).sum()
-        team_col_embedding_l2 = self.team_col_bias.weight.pow(2).sum()
+        team_bias_l2 = (
+            self.team_row_bias.weight.pow(2).sum()
+            + self.team_col_bias.weight.pow(2).sum()
+        )
         return (
             self.mlp_row.l2_weight_penalty()
             + self.mlp_col.l2_weight_penalty()
-            + team_row_embedding_l2 * 0.5
-            + team_col_embedding_l2 * 0.5
+            + _TEAM_EMBEDDING_L2_MULTIPLIER * team_bias_l2
         )
 
 
