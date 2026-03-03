@@ -4,7 +4,7 @@ neural_collaborative_filtering.py — Stage 1 neural collaborative filtering for
 This module provides:
   - CompactFeatureBuilder: builds per-team features from compact results only
     (used when detailed box-score data is unavailable).
-  - RegularizedMLP: nn.Module subclass with built-in L2 weight penalty tracking.
+  - RegularizedMLP: nn.Module subclass with built-in L2 penalty tracking for MLP weights and team embedding biases.
   - NeuralCollaborativeFilteringModel: PyTorch nn.Module that derives row/column
     team embeddings via two MLPs applied to observable features, then produces
     an n×n win-probability matrix.
@@ -68,7 +68,7 @@ logger = logging.getLogger(__name__)
 _DIAGONAL_WEIGHT: float = 3.0
 _SYMMETRY_LAMBDA: float = 0.1
 _CLAMP_EPS: float = 1e-7
-_EMBEDDING_DIMS: list[int] = [2, 3, 4, 5]
+_EMBEDDING_DIMS: list[int] = [2, 3, 4]
 _DEFAULT_LR: float = 1e-3
 _EARLY_STOPPING_PATIENCE: int = 50
 _MAX_EPOCHS: int = 2000
@@ -290,6 +290,8 @@ class NeuralCollaborativeFilteringModel(nn.Module):
         Number of observable features per team.
     n_conferences:
         Number of unique conferences (including an ``UNKNOWN`` bucket).
+    n_teams:
+        Number of teams (defines the size of the output matrix).
     embedding_dim:
         Dimensionality of team embeddings (*k*).
     team_conf_indices:
@@ -301,6 +303,7 @@ class NeuralCollaborativeFilteringModel(nn.Module):
         self,
         input_dim: int,
         n_conferences: int,
+        n_teams: int,
         embedding_dim: int,
         team_conf_indices: torch.Tensor,
     ) -> None:
@@ -309,11 +312,15 @@ class NeuralCollaborativeFilteringModel(nn.Module):
         self.mlp_col = RegularizedMLP(input_dim, embedding_dim)
         self.conf_row_bias = nn.Embedding(n_conferences, 1)
         self.conf_col_bias = nn.Embedding(n_conferences, 1)
+        self.team_row_bias = nn.Embedding(n_teams, 1)
+        self.team_col_bias = nn.Embedding(n_teams, 1)
 
         self.register_buffer("team_conf_indices", team_conf_indices)
 
         nn.init.zeros_(self.conf_row_bias.weight)
         nn.init.zeros_(self.conf_col_bias.weight)
+        nn.init.zeros_(self.team_row_bias.weight)
+        nn.init.zeros_(self.team_col_bias.weight)
 
         self._features: torch.Tensor | None = None
 
@@ -344,7 +351,15 @@ class NeuralCollaborativeFilteringModel(nn.Module):
 
         row_bias = self.conf_row_bias(self.team_conf_indices)  # (n, 1)
         col_bias = self.conf_col_bias(self.team_conf_indices)  # (n, 1)
-        logits = logits + row_bias + col_bias.T
+        team_row_bias = self.team_row_bias(
+            torch.arange(R.size(0), device=R.device)
+        )  # (n, 1)
+        team_col_bias = self.team_col_bias(
+            torch.arange(C.size(0), device=C.device)
+        )  # (n, 1)
+        logits = (
+            logits + row_bias + col_bias.T + team_row_bias + team_col_bias.T
+        )  # (n, n)
 
         return torch.tanh(logits) * 0.5 + 0.5
 
@@ -356,7 +371,14 @@ class NeuralCollaborativeFilteringModel(nn.Module):
         torch.Tensor
             Scalar penalty.
         """
-        return self.mlp_row.l2_weight_penalty() + self.mlp_col.l2_weight_penalty()
+        team_row_embedding_l2 = self.team_row_bias.weight.pow(2).sum()
+        team_col_embedding_l2 = self.team_col_bias.weight.pow(2).sum()
+        return (
+            self.mlp_row.l2_weight_penalty()
+            + self.mlp_col.l2_weight_penalty()
+            + team_row_embedding_l2 * 0.5
+            + team_col_embedding_l2 * 0.5
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -561,7 +583,6 @@ class _NeuralCFTrainingEngine:
             team_to_idx=team_to_idx,
             conf_tensor=conf_tensor,
             n_conferences=n_conferences,
-            n=n,
             builder=builder,
             features_tensor=train_features_tensor,
             input_dim=input_dim,
@@ -598,6 +619,7 @@ class _NeuralCFTrainingEngine:
         model = NeuralCollaborativeFilteringModel(
             input_dim=input_dim,
             n_conferences=n_conferences,
+            n_teams=n,
             embedding_dim=champion_k,
             team_conf_indices=conf_tensor,
         ).to(self._device)
@@ -721,7 +743,6 @@ class _NeuralCFTrainingEngine:
         team_to_idx: dict[int, int],
         conf_tensor: torch.Tensor,
         n_conferences: int,
-        n: int,
         builder: TargetMatrixBuilder,
         features_tensor: torch.Tensor,
         input_dim: int,
@@ -732,6 +753,7 @@ class _NeuralCFTrainingEngine:
         -------
         champion_k, best_epoch, val_bce, train_accuracy, val_accuracy
         """
+        num_teams: int = len(team_ids)
         train_target, train_mask, train_wt = builder.build(
             train_games, team_ids, team_to_idx
         )
@@ -757,6 +779,7 @@ class _NeuralCFTrainingEngine:
             model = NeuralCollaborativeFilteringModel(
                 input_dim=input_dim,
                 n_conferences=n_conferences,
+                n_teams=num_teams,
                 embedding_dim=k,
                 team_conf_indices=conf_tensor,
             ).to(self._device)
@@ -795,6 +818,7 @@ class _NeuralCFTrainingEngine:
         champion_model = NeuralCollaborativeFilteringModel(
             input_dim=input_dim,
             n_conferences=n_conferences,
+            n_teams=num_teams,
             embedding_dim=best_k,
             team_conf_indices=conf_tensor,
         ).to(self._device)
