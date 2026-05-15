@@ -1,0 +1,791 @@
+================================================================================
+STAGE 2 TOURNAMENT PREDICTION — TRANSFORMER FEATURE GROUP SPECIFICATION
+March Madness 2026 Kaggle Competition
+================================================================================
+
+
+================================================================================
+1. ARCHITECTURE OVERVIEW
+================================================================================
+
+PROBLEM:
+  We have ~4,300 rows and ~112 model features.  A naive MLP would either be too
+  shallow to exploit nonlinearity or too parameter-heavy for our dataset.  Many
+  features are NaN for 30–66% of rows due to data availability across eras and
+  genders.
+
+APPROACH:
+  1. Separate regressors into logical FEATURE GROUPS based on semantic meaning
+     and data availability.
+
+  2. Each group is compressed through a small per-group MLP into a fixed-size
+     latent vector of dimension `embedding_dim`.  This is supervised nonlinear
+     dimensionality reduction — analogous to PCA in spirit but learned jointly
+     with the prediction objective, so the compressed representation targets
+     predictive signal rather than variance.
+
+  3. Categorical features (gender, tournament round) receive learned embeddings
+     of dimension `embedding_dim` directly, with no MLP needed.
+
+  4. The per-group embeddings are stacked into a sequence of length
+     `num_feature_groups` and a learned [CLS] token is prepended, yielding:
+       (batch_size, num_groups + 1, embedding_dim)
+
+  5. This sequence passes through TWO DISTINCT self-attention blocks (not weight-
+     shared).  Each block follows standard transformer conventions:
+       MultiHeadAttention → Add & LayerNorm → FFN → Add & LayerNorm
+     with residual connections.
+
+  6. After the second attention block, extract the [CLS] token representation:
+       (batch_size, embedding_dim)
+     and pass it through a small MLP → scalar logit → sigmoid → P(TeamA wins).
+
+KEY BENEFITS:
+  - Parameter efficiency:  ~9,000–10,000 parameters at embedding_dim=16, vs
+    ~7,000+ for even a single-hidden-layer MLP on 90 raw features.
+  - Structured NaN handling:  sometimes-null groups have a learned group-level
+    NaN embedding that replaces the MLP output when data is missing.  The
+    attention mechanism naturally downweights uninformative (NaN-embedded)
+    groups in favor of groups with real data.
+  - Soft feature selection:  the [CLS] token's attention weights provide an
+    interpretable readout of which groups matter most for each prediction.
+  - Antisymmetry:  weight-tied Team A / Team B MLPs ensure the model learns a
+    single concept of "team quality" applied from both perspectives.
+
+
+================================================================================
+2. NaN HANDLING STRATEGY
+================================================================================
+
+Feature groups are classified by data availability:
+
+  ALWAYS-PRESENT GROUPS (Groups 1–5):
+    All features have 0% NaN (or ≤2% with trivial imputation).  Standard MLP
+    compression with no special handling.
+
+  SOMETIMES-NULL GROUPS (Groups 6–7):
+    These groups have 30–44% NaN rates tied to data era:
+      - Group 6 (conference tourney): NaN for M<2001, W<2002
+      - Group 7 (box score / tree):   NaN for M<2003, W<2010
+
+    Implementation for sometimes-null groups:
+      a. DOUBLE THE INPUTS:  for each raw feature, include:
+           - The imputed value (NaN → 0 after z-score standardization)
+           - A binary NaN indicator (1 if the raw value was NaN)
+      b. LEARNED NaN EMBEDDING:  a trainable nn.Parameter(embedding_dim) per
+         group, initialized to zeros.
+      c. THRESHOLD RULE:  if >40% of the raw features in the group are NaN
+         for a given sample, bypass the MLP and use the learned NaN embedding
+         directly.  For Group 7, this simplifies to: if has_tree_features == 0,
+         use the NaN embedding (since tree features are all-or-nothing).
+
+    Why this works:
+      - When all features are present → MLP produces a rich group embedding
+      - When a few features are NaN → imputed zeros + NaN indicators let the
+        MLP learn to discount missing values while using available ones
+      - When most/all features are NaN → the NaN embedding acts as a learned
+        "no information" signal, and the attention mechanism learns to route
+        predictive weight to other groups that have real data
+
+    NaN EMBEDDING REGULARIZATION:
+      Initialize NaN embeddings to zeros.  Optionally add a small L2 penalty
+      (λ ≈ 0.01) on NaN embedding norms to prevent the model from over-
+      investing in the "missing data" pathway.
+
+
+================================================================================
+3. FEATURES TO EXCLUDE
+================================================================================
+
+Of the 117 dataset columns, 5 are metadata (Season, DayNum, TeamA, TeamB,
+target_a_wins) and 112 are model features.  We exclude 20 features (leaving
+~92 raw inputs, from which we also compute derived features):
+
+Feature(s)                                           Count  Rationale
+──────────────────────────────────────────────────── ─────  ──────────────────
+All Massey ordinals:                                  11    Zero SHAP importance
+  A/B_massey_massey_median_rank                              across ALL benchmark
+  A/B_massey_massey_mean_rank                                models (RF, LGBM,
+  A/B_massey_massey_std_rank                                 LogReg).  66% NaN
+  A/B_massey_massey_n_systems                                (men-only, 2003+).
+  diff_massey_massey_median_rank                             ELO and NCF already
+  diff_massey_massey_mean_rank                               capture this signal.
+  has_massey_features
+
+same_region                                            1    Zero importance in all
+                                                             models.  95% of games
+                                                             are same-region; the
+                                                             cross-region games
+                                                             (F4 + Championship)
+                                                             are captured by
+                                                             tournament_round.
+
+seed_sum                                               1    Zero importance.
+                                                             seed_diff already
+                                                             captures the seed
+                                                             relationship.
+
+tree_pred_point_diff_reverse                           1    ≈ −tree_pred_point_diff
+tree_pred_point_total_reverse                          1    ≈  tree_pred_point_total
+                                                             Redundant by
+                                                             construction.
+
+has_tree_features                                      1    Zero importance as
+has_conf_tourney_features                              1    explicit features.
+                                                             NaN handling is
+                                                             structural (group-
+                                                             level NaN embeddings).
+
+A_ss_games_played                                      1    Near-constant (~30 for
+B_ss_games_played                                      1    all tournament teams).
+                                                             Very low importance.
+
+A_tree_team_possessions_per_game                       1    Near-zero importance
+B_tree_team_possessions_per_game                       1    across all models.
+diff_tree_team_possessions_per_game                    1    Pace correlates with
+                                                             point totals but adds
+                                                             noise for win pred.
+──────────────────────────────────────────────────── ─────
+TOTAL EXCLUDED                                        20
+
+NOTE ON SEEDS:  A_seed and B_seed show very low importance in benchmarks
+because ELO and NCF already capture team quality more precisely.  However,
+seeds carry unique structural tournament information (bracket position,
+expected opponents) and are retained in the per-team quality groups.
+
+NOTE ON ctx_gender AND tournament_round:  Both show near-zero SHAP in
+benchmarks, but are retained as categorical embeddings.  Gender enables
+shared cross-gender learning with gender-specific adjustments.  Tournament
+round contextualizes matchup meaning (see Section 4, Group 2).
+
+
+================================================================================
+4. FEATURE GROUP DEFINITIONS
+================================================================================
+
+Total groups:  7  (2 categorical + 3 always-present MLP + 2 sometimes-null MLP)
+Sequence:      [CLS, Gender, Round, MatchupDiffs, TeamA, TeamB, ConfTourney, BoxScore]
+               = 8 tokens in the attention sequence
+
+
+────────────────────────────────────────────────────────────────────────────────
+GROUP 1:  Gender  (categorical embedding)
+────────────────────────────────────────────────────────────────────────────────
+
+  RATIONALE:  A single binary feature with a learned embedding enables the
+  model to learn shared basketball representations while contextualizing them
+  by gender.  Men's and women's basketball have different pace, scoring levels,
+  and competitive structures, but the fundamental dynamics of predicting upsets
+  are shared.
+
+  FEATURES (1):
+    ctx_gender   (0=Men, 1=Women)
+
+  ARCHITECTURE:  nn.Embedding(num_embeddings=2, embedding_dim=embedding_dim)
+  NaN HANDLING:  Never NaN.
+  WEIGHT SHARING:  None.
+
+
+────────────────────────────────────────────────────────────────────────────────
+GROUP 2:  Tournament Round  (categorical embedding)
+────────────────────────────────────────────────────────────────────────────────
+
+  RATIONALE:  Tournament round contextualizes the meaning of a matchup.
+  A 1-seed vs. 16-seed in Round 1 is very different from the same matchup in
+  a later round (which implies the 16-seed has been on a historic run).
+  Later rounds also correlate with increasing pressure, fatigue, and the
+  heightened relevance of "clutch" capabilities.
+
+  FEATURES (1):
+    tournament_round   (0=First Four, 1=R64, ..., 6=Championship)
+
+  ARCHITECTURE:  nn.Embedding(num_embeddings=7, embedding_dim=embedding_dim)
+    - 7 embeddings: indices 0–6 for rounds First Four through Championship.
+
+  INFERENCE NOTE:  Tournament round is NOT unknown at 2026 inference time.
+    After Selection Sunday, we know each team's seed and region.  Given seeds
+    and regions, the round in which any two teams could meet is fully
+    deterministic based on bracket structure:
+      - Same region, seeds from opposite halves of R64 pods → R64
+      - Same region, seeds from same R64 pod → R32
+      - Same region, seeds from same quarter → S16
+      - Same region, any other pairing → E8
+      - Different regions, same half of bracket → F4
+      - Different regions, different halves → Championship
+    A deterministic mapping function will be implemented as part of the 2026
+    inference pipeline.  No "unknown round" embedding is needed.
+
+  NaN HANDLING:  Never NaN.
+  WEIGHT SHARING:  None.
+
+
+────────────────────────────────────────────────────────────────────────────────
+GROUP 3:  Matchup Strength Differentials  (always-present MLP)
+────────────────────────────────────────────────────────────────────────────────
+
+  RATIONALE:  This group captures the core "who is stronger" signal as
+  difference features.  These are the dominant predictors across all benchmark
+  models:  ncf_logit_diff is the single most important feature, and ELO diffs
+  are consistently top-ranked.  Grouping these together lets the MLP learn
+  how to combine multiple calibrated team-strength differentials into a single
+  latent representation of relative matchup quality.
+
+  FEATURES (16):
+     1.  cf_logit_diff
+     2.  ncf_logit_diff
+     3.  elo_diff_k15
+     4.  elo_diff_k35
+     5.  elo_win_prob_k15
+     6.  elo_win_prob_k25
+     7.  elo_win_prob_k35
+     8.  seed_diff
+     9.  diff_ss_win_rate
+    10.  diff_ss_pts_per_game
+    11.  diff_ss_margin_avg
+    12.  diff_ss_pythagorean_wp
+    13.  diff_ss_sos_win_rate
+    14.  diff_conf_reg_season_margin_avg
+    15.  diff_conf_conf_standing_rank
+    16.  DERIVED: scoring_overlap  (see Section 5)
+
+  NOTE:  elo_diff_k25 is excluded to reduce redundancy (k15 and k35 span the
+  sensitivity range).  elo_win_prob_k25 is retained because win probability
+  features show higher importance than raw diffs in the RF model, and the k25
+  win_prob captures the moderate K-factor perspective not covered by k15/k35
+  raw diffs.
+
+  ARCHITECTURE:  MLP  16 → 2*embedding_dim → ReLU → embedding_dim → ReLU → embedding_dim
+  NaN HANDLING:  All features are always present (0% NaN).
+  WEIGHT SHARING:  None (matchup-level, not per-team).
+
+
+────────────────────────────────────────────────────────────────────────────────
+GROUP 4:  Team A Quality Profile  (always-present MLP, weight-tied with Group 5)
+────────────────────────────────────────────────────────────────────────────────
+
+  RATIONALE:  Per-team quality metrics from multiple independent lenses
+  (model predictions, ELO, seed, season statistics, conference standing).
+  Weight-tying with Group 5 ensures the model learns a single concept of
+  "team quality" regardless of which side of the matchup the team sits on.
+  This halves the parameters for these groups and enforces the correct
+  inductive bias that team quality is symmetric.
+
+  FEATURES (12):
+     1.  cf_prob_a_wins
+     2.  ncf_prob_a_wins
+     3.  A_elo_k15
+     4.  A_elo_k25
+     5.  A_elo_k35
+     6.  A_seed
+     7.  A_ss_win_rate
+     8.  A_ss_margin_avg
+     9.  A_ss_pythagorean_wp
+    10.  A_ss_sos_win_rate
+    11.  A_conf_conf_standing_rank
+    12.  DERIVED: A_consistency  (see Section 5)
+
+  ARCHITECTURE:  MLP  12 → 2*embedding_dim → ReLU → embedding_dim → ReLU → embedding_dim
+  NaN HANDLING:  All features are always present (0% NaN).
+  WEIGHT SHARING:  Same nn.Module as Group 5.  Applied once with Team A
+    features and once with Team B features, producing two separate embedding
+    vectors that occupy different positions in the attention sequence.
+
+
+────────────────────────────────────────────────────────────────────────────────
+GROUP 5:  Team B Quality Profile  (always-present MLP, weight-tied with Group 4)
+────────────────────────────────────────────────────────────────────────────────
+
+  RATIONALE:  Mirror of Group 4.
+
+  FEATURES (12):
+     1.  cf_prob_b_wins
+     2.  ncf_prob_b_wins
+     3.  B_elo_k15
+     4.  B_elo_k25
+     5.  B_elo_k35
+     6.  B_seed
+     7.  B_ss_win_rate
+     8.  B_ss_margin_avg
+     9.  B_ss_pythagorean_wp
+    10.  B_ss_sos_win_rate
+    11.  B_conf_conf_standing_rank
+    12.  DERIVED: B_consistency  (see Section 5)
+
+  ARCHITECTURE:  Same shared MLP as Group 4.
+  NaN HANDLING:  Same as Group 4.
+  WEIGHT SHARING:  Same nn.Module as Group 4.
+
+
+────────────────────────────────────────────────────────────────────────────────
+GROUP 6:  Conference Tournament & Clutch  (sometimes-null MLP)
+────────────────────────────────────────────────────────────────────────────────
+
+  RATIONALE:  Conference tournament results and close-game performance
+  indicate a team's ability to win under pressure — directly relevant to
+  single-elimination March Madness.  Available for M 2001+ and W 2002+,
+  meaning ~30% NaN for tournament games and ~45% NaN for placement features.
+
+  This group combines BOTH teams' conference tournament features together
+  (rather than splitting into separate A/B groups) because:
+    a) The NaN pattern is identical for both teams in a given game (determined
+       by season/gender, not by team).
+    b) Having a single group avoids two separate NaN embeddings for the same
+       "no data available" concept.
+    c) Difference features naturally belong here alongside the per-team values.
+
+  RAW FEATURES (14):
+     1.  A_conf_close_game_win_rate     (impute NaN → 0.5; ~2% NaN)
+     2.  B_conf_close_game_win_rate     (impute NaN → 0.5; ~2% NaN)
+     3.  A_conf_close_game_count
+     4.  B_conf_close_game_count
+     5.  diff_conf_close_game_win_rate  (impute NaN → 0.0; ~4% NaN)
+     6.  A_conf_conf_tourney_games_played
+     7.  B_conf_conf_tourney_games_played
+     8.  A_conf_conf_tourney_win_rate
+     9.  B_conf_conf_tourney_win_rate
+    10.  A_conf_conf_tourney_margin_avg
+    11.  B_conf_conf_tourney_margin_avg
+    12.  diff_conf_conf_tourney_margin_avg
+    13.  A_conf_won_conf_tourney
+    14.  B_conf_won_conf_tourney
+
+  NaN INDICATORS (7):
+    15.  nan_ind_A_close_game_win_rate
+    16.  nan_ind_B_close_game_win_rate
+    17.  nan_ind_A_conf_tourney     (single indicator for features 6, 8, 10, 13)
+    18.  nan_ind_B_conf_tourney     (single indicator for features 7, 9, 11, 14)
+    19.  nan_ind_diff_close_game_win_rate
+    20.  nan_ind_diff_conf_tourney_margin
+    21.  nan_ind_won_conf_tourney   (covers A + B won_conf_tourney separately
+                                     from other tourney features, since placement
+                                     features have higher NaN even when tourney
+                                     data exists)
+
+  TOTAL MLP INPUTS:  21
+
+  EXCLUDED FROM THIS GROUP:
+    - conf_tourney_placement (A/B):  ~45% NaN even when tourney data exists
+      (only top-3 finishers get placements).  Largely redundant with
+      won_conf_tourney and conf_tourney_win_rate.
+    - conf_tourney_overperformance (A/B) + diff:  ~45-57% NaN.  Derivative
+      of placement and standing_rank, both of which are already captured.
+    - conf_standing_rank (A/B):  0% NaN — moved to Groups 4/5 where it
+      belongs with other always-present per-team quality metrics.
+    - diff_conf_conf_standing_rank:  0% NaN — moved to Group 3 with other
+      always-present matchup differentials.
+
+  NaN THRESHOLD:  If more than 40% of the 14 raw features (i.e., more than 5)
+    are NaN for a given sample, use the learned NaN embedding.  In practice,
+    conference tourney features are either all present or all absent for a
+    given (season, gender), so this threshold cleanly separates eras.
+
+  ARCHITECTURE:  MLP  21 → 2*embedding_dim → ReLU → Dropout(0.1) → embedding_dim → ReLU → embedding_dim
+    Plus: nn.Parameter(embedding_dim) for learned NaN embedding.
+  WEIGHT SHARING:  None (matchup-level group containing both teams).
+
+
+────────────────────────────────────────────────────────────────────────────────
+GROUP 7:  Advanced Box Score Analytics  (sometimes-null MLP)
+────────────────────────────────────────────────────────────────────────────────
+
+  RATIONALE:  Tree ensemble per-team features and matchup predictions require
+  detailed box scores (M 2003+, W 2010+), giving 44% NaN.  These features
+  capture advanced efficiency metrics (offensive/defensive ratings, eFG%,
+  turnover rate, offensive rebound rate) that go beyond simple win/loss records.
+  The tree ensemble matchup predictions (point diff, point total) provide a
+  direct CatBoost-based estimate of the game outcome.
+
+  RAW FEATURES (17):
+     1.  tree_pred_point_diff
+     2.  tree_pred_point_diff_abs
+     3.  tree_pred_point_total
+     4.  A_tree_team_net_rating
+     5.  B_tree_team_net_rating
+     6.  A_tree_team_off_rating
+     7.  B_tree_team_off_rating
+     8.  A_tree_team_def_rating
+     9.  B_tree_team_def_rating
+    10.  A_tree_team_efg_pct
+    11.  B_tree_team_efg_pct
+    12.  A_tree_team_off_tov_pct
+    13.  B_tree_team_off_tov_pct
+    14.  A_tree_team_off_orb_pct
+    15.  B_tree_team_off_orb_pct
+    16.  matchup_off_vs_def_a
+    17.  matchup_off_vs_def_b
+
+  NaN INDICATOR (1):
+    18.  nan_ind_tree_features   (single binary indicator — all 17 raw features
+                                  are NaN together when box score data is
+                                  unavailable)
+
+  TOTAL MLP INPUTS:  18
+
+  EXCLUDED FROM THIS GROUP:
+    - A/B/diff_tree_team_possessions_per_game:  near-zero importance across
+      all benchmark models.
+    - diff_tree_* columns (7 features):  the per-team A_ and B_ values
+      already provide the information for the attention mechanism to compute
+      interactions, and Group 3 already captures strength differentials from
+      always-present features.  Including explicit diffs here would add 7
+      more features (doubling to 14 with NaN indicators) for minimal signal.
+    - tree_pred_point_diff_reverse, tree_pred_point_total_reverse:  redundant
+      (negation / copy of existing features).
+
+  NaN THRESHOLD:  Since tree features are all-or-nothing, the threshold is
+    simple:  if nan_ind_tree_features == 1, use the learned NaN embedding.
+    No 40% threshold needed.
+
+  ARCHITECTURE:  MLP  18 → 2*embedding_dim → ReLU → Dropout(0.1) → embedding_dim → ReLU → embedding_dim
+    Plus: nn.Parameter(embedding_dim) for learned NaN embedding.
+  WEIGHT SHARING:  None.
+
+
+================================================================================
+5. DERIVED FEATURES
+================================================================================
+
+Computed during data preprocessing (in the Dataset's __getitem__ or in a
+preprocessing step before training):
+
+  1. SCORING DISTRIBUTION OVERLAP (Group 3):
+
+       scoring_overlap = Phi((A_ppg - B_ppg) / sqrt(A_std^2 + B_std^2))
+
+     where Phi is the standard normal CDF.  This gives a probabilistic measure
+     of Team A outscoring Team B based on their scoring distributions:  values
+     near 0.5 mean similar scoring profiles, values near 0 or 1 mean clear
+     separation.  Guard against division by zero:  max(denominator, 0.1).
+
+     Source columns: A_ss_pts_per_game, B_ss_pts_per_game,
+                     A_ss_score_std, B_ss_score_std
+
+  2. CONSISTENCY RATIO (Groups 4 and 5):
+
+       A_consistency = A_ss_margin_avg / max(A_ss_score_std, 0.1)
+       B_consistency = B_ss_margin_avg / max(B_ss_score_std, 0.1)
+
+     High consistency ratio = team consistently wins by solid margins.
+     A team with margin_avg=10 and score_std=8 is more reliable than one
+     with margin_avg=10 and score_std=20.  The score_std floor of 0.1
+     prevents division by zero.
+
+     Source columns: A_ss_margin_avg, A_ss_score_std (and B_ versions)
+
+NOTE:  Although A_ss_pts_per_game, B_ss_pts_per_game, A_ss_opp_pts_per_game,
+B_ss_opp_pts_per_game, A_ss_score_std, and B_ss_score_std are not included
+directly as raw features in any group, they are used to compute derived
+features and are available for future group additions if needed.
+
+
+================================================================================
+6. FEATURE ACCOUNTING
+================================================================================
+
+Verifying that all 117 dataset columns are accounted for:
+
+  METADATA (not model features):                               5 columns
+    Season, DayNum, TeamA, TeamB, target_a_wins
+
+  EXCLUDED (Section 3):                                       20 columns
+    11 Massey + 1 same_region + 1 seed_sum + 2 tree reverse
+    + 2 has_* indicators + 2 games_played + 3 pace
+
+  USED AS RAW INPUTS TO FEATURE GROUPS:                       72 columns
+    Group 1:   1  (ctx_gender)
+    Group 2:   1  (tournament_round)
+    Group 3:  15  (cf/ncf logit, elo diffs/probs, seed_diff, ss diffs,
+                   conf margin diff, conf standing diff)
+    Group 4:  11  (cf/ncf prob_a, A_elo x3, A_seed, A_ss x4, A_standing)
+    Group 5:  11  (mirror of Group 4)
+    Group 6:  14  (close game x5, conf tourney x9)
+    Group 7:  17  (tree predictions x3, tree per-team x12, matchup x2)
+    Derived:   2  (computed from 6 additional source columns)
+
+  SOURCE COLUMNS FOR DERIVED FEATURES ONLY:                    6 columns
+    A_ss_pts_per_game, B_ss_pts_per_game,
+    A_ss_opp_pts_per_game, B_ss_opp_pts_per_game,
+    A_ss_score_std, B_ss_score_std
+
+  EXCLUDED WITHIN GROUPS (see group descriptions):            14 columns
+    conf_tourney_placement (A/B):                              2
+    conf_tourney_overperformance (A/B):                         2
+    diff_conf_conf_tourney_overperformance:                     1
+    diff_tree_* (7 features):                                  7
+    elo_diff_k25 (redundant with k15/k35 raw + k25 win_prob):  1
+    cf_prob_a/b_wins already in groups 4/5, ncf ditto:         0 (accounted)
+    (elo_win_prob_k25 KEPT in group 3, elo_diff_k25 EXCLUDED): 1
+
+  TOTAL:  5 + 20 + 72 + 6 + 14 = 117  ✓
+
+
+================================================================================
+7. ARCHITECTURE SPECIFICATION
+================================================================================
+
+--- 7A. Dimensions ---
+
+  embedding_dim:      16   (start here; experiment with 24, 32)
+  n_heads:             2   (d_head = 8 per head; reasonable for 8 positions)
+  n_attention_blocks:  2   (two DISTINCT blocks, not weight-shared)
+  ffn_hidden:         4 * embedding_dim = 64
+  sequence_length:     8   (7 groups + 1 CLS token)
+
+--- 7B. Per-Group MLP Architecture ---
+
+  Always-present groups (3, 4, 5):
+    Input → Linear(in, 2*emb_dim) → ReLU → Linear(2*emb_dim, emb_dim) → ReLU → Linear(emb_dim, emb_dim)
+
+  Sometimes-null groups (6, 7):
+    Same as above, but with Dropout(0.1) after the first ReLU.
+    Slightly more aggressive regularization for groups with imputed values.
+
+--- 7C. Attention Block Architecture ---
+
+  Each attention block:
+    x → MultiHeadAttention(x) → Dropout(0.1) → Add(residual) → LayerNorm
+      → FFN: Linear(emb_dim, 4*emb_dim) → GELU → Dropout(0.1)
+                                          → Linear(4*emb_dim, emb_dim)
+      → Dropout(0.1) → Add(residual) → LayerNorm
+
+  MultiHeadAttention uses the existing implementation in transformer.py:
+    d_model=embedding_dim, n_heads=2, dropout=0.1, drop_key=0.05
+
+--- 7D. Prediction Head ---
+
+  CLS embedding → Linear(emb_dim, emb_dim) → GELU → Dropout(0.1)
+                → Linear(emb_dim, 1) → output logit
+
+  Training:  BCEWithLogitsLoss (numerically stable, well-calibrated)
+  Inference: sigmoid(logit) = P(TeamA wins)
+
+--- 7E. CLS Token ---
+
+  Learned nn.Parameter(1, embedding_dim), initialized from N(0, 0.02).
+  Prepended to the sequence at position 0.
+  Extracted from position 0 after the second attention block.
+
+--- 7F. Positional Encoding ---
+
+  NOT NEEDED.  Each position in the sequence always represents the same
+  feature group (position 0 = CLS, position 1 = Gender, etc.).  Self-
+  attention is permutation equivariant, and the fixed semantics of each
+  position make positional encoding unnecessary.
+
+--- 7G. Estimated Parameter Count (embedding_dim=16) ---
+
+  Group MLPs:
+    Group 3 (matchup):     16*32 + 32*16 + 16*16 + biases ≈  1,328
+    Group 4/5 (team, shared): 12*32 + 32*16 + 16*16 + biases ≈ 1,168
+    Group 6 (conf tourney): 21*32 + 32*16 + 16*16 + biases ≈ 1,488
+    Group 7 (box score):   18*32 + 32*16 + 16*16 + biases ≈ 1,392
+
+  Categorical embeddings:
+    Gender:  2 * 16  =   32
+    Round:   7 * 16  =  112
+
+  NaN embeddings:
+    Group 6: 16
+    Group 7: 16
+
+  CLS token:  16
+
+  Attention blocks (×2):
+    QKV proj: 16 * 48 + 48  =  816
+    Out proj: 16 * 16 + 16  =  272
+    FFN:      16 * 64 + 64 * 16 + 80 = 2,128
+    LayerNorm (×2): 64
+    Block total: ~3,280
+    Two blocks: ~6,560
+
+  Prediction head:
+    16 * 16 + 16 * 1 + 17 = 289
+
+  TOTAL:  ~12,400 parameters
+
+  With ~3,100 training samples (before augmentation), this gives a
+  samples-to-parameters ratio of ~0.25, which is tight.  A/B swap
+  augmentation doubles effective samples to ~6,200 (ratio ~0.5).
+  Regularization (dropout, weight decay, early stopping) is essential.
+
+
+================================================================================
+8. TRAINING CONSIDERATIONS
+================================================================================
+
+--- 8A. Data Augmentation: A/B Swap ---
+
+  For each training sample, create a second sample by swapping Team A and
+  Team B:  rearrange all A_/B_ features, negate difference features, and
+  flip target_a_wins.  This doubles the effective training set (~6,200 samples)
+  and enforces antisymmetry: P(A beats B) = 1 - P(B beats A).
+
+  The weight-tied Team A/B MLPs make this natural: the same MLP processes
+  both teams' features, so swapping which team's features go through the
+  shared MLP first and flipping the target produces a consistent training
+  signal.
+
+--- 8B. Optimization ---
+
+  Optimizer:       AdamW, weight_decay=0.01
+  Learning rate:   1e-3, cosine annealing to 1e-5
+  Batch size:      128 (large relative to dataset, but each sample is compact)
+  Gradient clip:   max_norm=1.0
+  Epochs:          up to 200, with early stopping (patience 20 on val Brier)
+
+--- 8C. Standardization ---
+
+  Z-score normalize all continuous features using training set statistics.
+  Store means and stds for inference.  NaN imputation (→ 0) happens AFTER
+  standardization, so imputed values sit at the feature mean.
+
+--- 8D. Calibration ---
+
+  Neural network probabilities can be poorly calibrated compared to tree
+  ensembles trained with log-loss.  Since the competition metric is Brier
+  score (which penalizes miscalibration), consider post-hoc calibration:
+    - Platt scaling (logistic regression on validation logits)
+    - Isotonic regression on validation predictions
+  Benchmark LogReg achieves Brier 0.186 with good calibration; the
+  transformer must match this calibration quality.
+
+--- 8E. Data Splitting ---
+
+  Per stage2_strategy.txt:
+    Train:      M 1985–2017, W 1998–2017   (~3,100 rows → ~6,200 with augmentation)
+    Validation: M & W 2018, 2019           (~268 rows)
+    Test:       M & W 2021, 2022           (~268 rows)
+    Holdout:    2023, 2024, 2025           (~402 rows, final validation only)
+
+
+================================================================================
+9. DISCUSSION: BENEFITS AND RISKS
+================================================================================
+
+--- 9A. Benefits ---
+
+  1. STRUCTURED NaN HANDLING SURPASSES IMPUTATION.
+     The group-level NaN embedding approach is fundamentally superior to
+     imputing zeros and hoping the model learns to ignore them.  When
+     conference tournament data is missing (pre-2001), the learned NaN
+     embedding occupies that group's position in the sequence, and the
+     attention mechanism learns to downweight it in favor of groups with
+     real data.  This is analogous to how BERT handles [MASK] tokens.
+
+  2. SOFT FEATURE SELECTION VIA ATTENTION.
+     Instead of hardcoding feature importance weights, the attention blocks
+     learn which groups are most informative for each specific prediction.
+     For a game between a 1-seed and a 16-seed, the model might attend
+     heavily to Group 3 (matchup diffs, where seed_diff is large).  For a
+     game between two 5-seeds, it might attend more to Groups 4/5 (per-team
+     quality) and Group 7 (advanced analytics).  This adaptive weighting is
+     something tree ensembles cannot do as naturally.
+
+  3. WEIGHT-TIED TEAM MLPs ENFORCE SYMMETRY.
+     Sharing the MLP weights between Groups 4 and 5 ensures the model learns
+     a single, consistent concept of "team quality."  This halves the
+     parameters for these groups and provides implicit regularization.
+     Combined with A/B swap augmentation, this enforces the antisymmetry
+     constraint required by the submission format.
+
+  4. PARAMETER EFFICIENCY.
+     The group MLP approach compresses ~90 raw features into 7 × 16 = 112
+     latent dimensions before attention, using roughly 5,400 parameters for
+     compression.  A naive MLP from 90 inputs to a single hidden layer of
+     64 would use 5,800+ parameters for just one layer with less domain
+     knowledge injected.
+
+  5. INTERPRETABILITY.
+     Attention weights on the CLS token provide a direct readout of which
+     feature groups the model considers most important for any given
+     prediction.  This is more interpretable than SHAP values on a
+     black-box model.
+
+--- 9B. Risks ---
+
+  1. OVERFITTING.
+     With ~6,200 augmented training samples and ~12,400 parameters, the
+     samples-to-parameters ratio is tight.  Mitigations: dropout (0.1
+     everywhere), weight decay (0.01), early stopping (patience 20),
+     data augmentation, and the group MLP bottleneck itself.
+
+     There is a real risk that the transformer cannot beat well-tuned
+     CatBoost (best test Brier: 0.185).  The reduced ensemble already
+     achieves 0.184 with 18 features.  The transformer must capture
+     cross-group interactions that tree ensembles miss to justify its
+     complexity.
+
+  2. NaN EMBEDDING LEARNING.
+     The learned NaN embeddings for Groups 6 and 7 are used for 30–44%
+     of training samples — a substantial fraction.  Risk: the model might
+     learn to route too much signal through the NaN pathway.  Mitigation:
+     initialize NaN embeddings to zeros and optionally add a small L2
+     penalty on NaN embedding norms.
+
+  3. ATTENTION OVER ONLY 8 POSITIONS.
+     Standard transformers work with sequences of dozens to thousands of
+     tokens.  With only 8 positions, the attention mechanism has limited
+     room for complex routing.  This raises the question of whether a
+     simpler learned weighted average might achieve comparable performance.
+     However, 8 positions with 2 heads and 2 blocks still provide 4 total
+     attention patterns, which should be sufficient for learning ~7
+     importance weights per prediction.
+
+  4. REDUNDANCY BETWEEN GROUP 3 AND GROUPS 4/5.
+     The matchup differential features in Group 3 are literally
+     A_feature - B_feature for features that also appear individually in
+     Groups 4 and 5.  This introduces information overlap.  The attention
+     mechanism should handle this gracefully (it can learn to ignore
+     redundant groups), but it does use parameters to re-learn something
+     that is theoretically computable from per-team embeddings.
+
+  5. CALIBRATION.
+     Neural networks are notoriously poorly calibrated compared to tree
+     ensembles trained with log-loss.  Since Brier score = MSE of
+     probability predictions and penalizes miscalibration, post-hoc
+     calibration (Platt scaling or isotonic regression) may be necessary.
+
+--- 9C. Paths to Improvement ---
+
+  - If baseline transformer underperforms CatBoost, consider:
+      a. Ensembling the transformer with CatBoost (different inductive biases)
+      b. Using the transformer as a feature extractor (CLS embeddings as
+         inputs to CatBoost)
+      c. Increasing embedding_dim to 24 or 32 with stronger regularization
+
+  - If NaN embeddings cause instability, consider:
+      a. Freezing NaN embeddings to zero for the first N epochs
+      b. Using the mean of always-present group embeddings as a proxy for
+         missing groups instead of a learned embedding
+
+
+================================================================================
+10. SUMMARY
+================================================================================
+
+  Feature groups:     7  (2 categorical + 3 always-MLP + 2 NaN-aware MLP)
+  Sequence length:    8  (7 groups + CLS)
+  Raw features used: 72  (+ 2 derived + 8 NaN indicators = 82 effective inputs)
+  Features excluded: 20  (+ 14 excluded within groups = 34 total not used)
+  Parameters:        ~12,400  (at embedding_dim=16)
+  Training samples:  ~6,200  (with A/B swap augmentation)
+
+  ┌────────┬────────────────────────────────┬──────┬─────────┬──────────────┐
+  │ Group  │ Name                           │ Type │ Inputs  │ Always Avail │
+  ├────────┼────────────────────────────────┼──────┼─────────┼──────────────┤
+  │   1    │ Gender                         │ Emb  │    1    │     Yes      │
+  │   2    │ Tournament Round               │ Emb  │    1    │     Yes      │
+  │   3    │ Matchup Strength Differentials │ MLP  │   16    │     Yes      │
+  │   4    │ Team A Quality Profile         │ MLP  │   12    │     Yes      │
+  │   5    │ Team B Quality Profile         │ MLP  │   12    │     Yes      │
+  │   6    │ Conf Tournament & Clutch       │ MLP  │ 14+7=21 │ No (~30%)    │
+  │   7    │ Advanced Box Score Analytics   │ MLP  │ 17+1=18 │ No (~44%)    │
+  └────────┴────────────────────────────────┴──────┴─────────┴──────────────┘
+
+  Groups 4 and 5 share weights (single MLP applied to both teams).
+  Groups 6 and 7 have learned NaN embeddings for when data is unavailable.
+
+
+================================================================================
+END OF DOCUMENT
+================================================================================

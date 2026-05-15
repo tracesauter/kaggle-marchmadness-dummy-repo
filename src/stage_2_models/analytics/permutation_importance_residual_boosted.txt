@@ -1,0 +1,28 @@
+Permutation Importance (neg Brier, n_repeats=10) — residual_boosted
+========================================================================
+Rank  Feature                                                 Mean       Std
+----------------------------------------------------------------------------
+1     elo_diff_k25                                        0.244849  0.015470
+2     elo_win_prob_k35                                    0.047070  0.015037
+3     elo_win_prob_k25                                    0.043361  0.009630
+4     elo_win_prob_k15                                    0.026357  0.009563
+5     elo_diff_k35                                        0.016204  0.006108
+6     diff_conf_reg_season_margin_avg                     0.009069  0.003931
+7     diff_ss_win_rate                                    0.008369  0.004293
+8     diff_ss_margin_avg                                  0.007922  0.004405
+9     ncf_logit_diff                                      0.005657  0.003434
+10    ncf_pd_predicted_diff                               0.005295  0.002735
+11    ncf_pd_predicted_diff_reverse                       0.005147  0.002813
+12    B_ss_margin_avg                                     0.005086  0.002852
+13    elo_diff_k15                                        0.003526  0.002999
+14    A_ss_margin_avg                                     0.002409  0.002766
+15    seed_diff                                           0.002347  0.003182
+16    diff_conf_close_game_win_rate                       0.001682  0.001197
+17    cf_logit_diff                                       0.001613  0.000845
+18    diff_ss_pythagorean_wp                              0.000810  0.000907
+19    tree_pred_point_diff                                0.000571  0.001020
+20    diff_ss_sos_win_rate                                0.000554  0.000918
+21    B_ss_score_std                                      0.000225  0.000270
+22    A_ss_score_std                                      0.000208  0.000188
+23    ctx_gender                                          0.000002  0.000002
+24    diff_pom_rank                                      -0.000028  0.000256

@@ -1,0 +1,30 @@
+HOLDOUT EVALUATION — POINT DIFFERENTIAL MODELS
+==========================================================================================
+
+Model                              Split                        MAE           MSE  Accuracy
+-------------------------------------------------------------------------------------------
+mae_residual_boosted_pd            in_sample                 9.1802      132.3021    0.7481
+mae_residual_boosted_pd            holdout_2024              9.0525      131.7673    0.7463
+mae_residual_boosted_pd            holdout_2025              9.7065      160.7350    0.8134
+mae_residual_boosted_pd            holdout_2024_aug          9.0572      131.6563    0.7388
+mae_residual_boosted_pd            holdout_2025_aug          9.7051      160.6871    0.8134
+xgb_mae_point_diff                 in_sample                 8.9191      127.0454    0.7499
+xgb_mae_point_diff                 holdout_2024              9.1349      133.7241    0.7463
+xgb_mae_point_diff                 holdout_2025              9.8080      166.3398    0.8134
+xgb_mae_point_diff                 holdout_2024_aug          9.1574      133.8923    0.7463
+xgb_mae_point_diff                 holdout_2025_aug          9.7538      163.2254    0.8134
+franken_normal_mlp                 in_sample                 9.2775      135.2823    0.7471
+franken_normal_mlp                 holdout_2024              9.3510      136.6088    0.7463
+franken_normal_mlp                 holdout_2025             10.2114      177.4533    0.8060
+franken_normal_mlp                 holdout_2024_aug          9.3083      135.6822    0.7463
+franken_normal_mlp                 holdout_2025_aug         10.1329      176.6306    0.7985
+ensemble_avg_3                     in_sample                 9.0863      130.2600    0.7504
+ensemble_avg_3                     holdout_2024              9.1424      132.6516    0.7388
+ensemble_avg_3                     holdout_2025              9.8588      166.6280    0.8060
+ensemble_avg_3                     holdout_2024_aug          9.1380      132.4708    0.7388
+ensemble_avg_3                     holdout_2025_aug          9.8149      165.4653    0.8060
+seed_diff_group_mean               in_sample                 9.7025      149.0030    0.7330
+seed_diff_group_mean               holdout_2024              9.0868      136.9530    0.7537
+seed_diff_group_mean               holdout_2025             10.5179      192.6455    0.8060
+seed_diff_group_mean               holdout_2024_aug          9.2170      140.6195    0.7164
+seed_diff_group_mean               holdout_2025_aug         10.6030      192.6784    0.7463

@@ -1,0 +1,706 @@
+================================================================================
+STAGE 2 TOURNAMENT PREDICTION DATASET — DOCUMENTATION
+March Madness 2026 Kaggle Competition
+================================================================================
+
+File:     data/stage2_dataset.parquet
+Builder:  src/features/stage2_dataset_builder.py
+Script:   scripts/build_stage2_dataset.py
+Shape:    4,302 rows × 123 columns
+Seasons:  40 (1985–2025, excluding 2020 which had no tournament games)
+Genders:  Men (2,585 rows, ctx_gender=0) + Women (1,717 rows, ctx_gender=1)
+
+
+================================================================================
+1. WHAT THIS DATASET IS
+================================================================================
+
+Each row is one historical NCAA tournament game, oriented canonically:
+
+    TeamA = min(WTeamID, LTeamID)   — the lower team ID
+    TeamB = max(WTeamID, LTeamID)   — the higher team ID
+    target_a_wins = 1 if WTeamID == TeamA, else 0
+
+This matches the Kaggle submission format {Season}_{LowerID}_{HigherID}.
+
+Every feature in the row was observable BEFORE the tournament game was played.
+Stage 1 models (collaborative filtering, neural CF, ELO, tree ensembles) are
+trained on that season's regular-season data only (DayNum ≤ 132), and contextual
+features (conference, seeds, Massey, season summary) use pre-tournament data.
+
+The target_a_wins column is the label for supervised learning.  The Stage 2
+model predicts P(TeamA beats TeamB) for arbitrary matchups.
+
+
+================================================================================
+2. CONSTRUCTION PIPELINE
+================================================================================
+
+For each (gender, season) with tournament games:
+
+  1. Train Stage 1 models on that season's regular-season games (DayNum ≤ 132):
+     a. Collaborative Filtering   → cf_prob, cf_logit_diff
+     b. Neural Collaborative Filtering → ncf_prob, ncf_logit_diff
+     c. Neural CF Point Differential → ncf_pd_predicted_diff (point spread)
+     d. ELO (two-pass, 3 K-factors) → terminal ratings
+     e. Tree Ensembles (if detailed box scores available) → point diff/total predictions
+
+  2. Compute contextual per-team features:
+     a. Conference features (clutch, conf tourney performance)
+     b. Season summary (compact stats: win rate, scoring, SOS, etc.)
+     c. Massey ordinal aggregates (men 2003+ only)
+     d. Tournament seeds
+
+  3. For each tournament game, orient canonically (TeamA < TeamB) and attach:
+     - Stage 1 matchup-level predictions
+     - Per-team features with A_/B_ prefixes
+     - Difference features (A minus B)
+     - Availability indicator flags
+     - Tournament round encoding
+
+  4. Concatenate all (gender, season) rows into one DataFrame.
+
+Source: src/features/stage2_dataset_builder.py :: Stage2DatasetBuilder._build_season()
+
+
+================================================================================
+3. COLUMN REFERENCE
+================================================================================
+
+Columns are grouped below.  For each column:
+  Name, Type, NaN%, Source, Description
+
+--- 3A. METADATA (not model features) ---
+
+  Season                 int16    0%    raw data
+      Season identifier (year tournament was played).
+
+  DayNum                 int64    0%    raw data
+      Day number of the tournament game (134+).
+
+  TeamA                  int64    0%    derived
+      Lower TeamID of the two teams. Men: 1000–1999, Women: 3000–3999.
+
+  TeamB                  int64    0%    derived
+      Higher TeamID of the two teams.
+
+  target_a_wins          int64    0%    derived
+      1 if TeamA won this game, 0 if TeamB won. THE LABEL.
+
+  ctx_gender             int64    0%    derived
+      0 = Men, 1 = Women.
+
+  tournament_round       int64    0%    derived
+      Round of the NCAA tournament:
+        0 = First Four (play-in games)
+        1 = Round of 64
+        2 = Round of 32
+        3 = Sweet Sixteen
+        4 = Elite Eight
+        5 = Final Four (semifinals)
+        6 = Championship
+      Men: derived from MNCAATourneySeedRoundSlots DayNum ranges.
+      Women: inferred from game counts using bracket structure heuristic.
+
+
+--- 3B. COLLABORATIVE FILTERING (3 columns) ---
+
+  Source: src/models/collaborative_filtering.py :: CollaborativeFilteringResult
+  Available: ALL rows (M 1985+, W 1998+).  0% NaN.
+
+  cf_prob_a_wins         float64  0%
+      P(TeamA beats TeamB) from the trained CF matrix factorization model.
+      Matrix factorization with row/column team embeddings + conference biases.
+      Training: Phase 1 selects embedding dim (k ∈ {4,5,6,7}) via 60/40 temporal
+      split with early stopping; Phase 2 retrains on all regular-season games.
+
+  cf_prob_b_wins         float64  0%
+      P(TeamB beats TeamA) from the same model. Note: cf_prob_a_wins +
+      cf_prob_b_wins ≈ 1.0 (enforced via symmetry penalty during training,
+      mean deviation ~0.08).
+
+  cf_logit_diff          float64  0%
+      logit(cf_prob_a_wins) − logit(cf_prob_b_wins).  A signed continuous
+      feature that captures the CF model's view of relative team strength.
+
+
+--- 3C. NEURAL COLLABORATIVE FILTERING (3 columns) ---
+
+  Source: src/models/neural_collaborative_filtering.py :: NeuralCollaborativeFilteringResult
+  Available: ALL rows (M 1985+, W 1998+).  0% NaN.
+
+  ncf_prob_a_wins        float64  0%
+      P(TeamA beats TeamB) from the neural CF model. Uses an MLP to derive
+      team embeddings from per-team season features (either box-score-derived
+      for 2003+/2010+, or compact-only for earlier seasons), then computes
+      win probabilities via R @ C^T + biases → tanh.
+
+  ncf_prob_b_wins        float64  0%
+      P(TeamB beats TeamA). Tighter antisymmetry than CF (mean deviation ~0.02).
+
+  ncf_logit_diff         float64  0%
+      logit(ncf_prob_a_wins) − logit(ncf_prob_b_wins).
+
+
+--- 3C2. NEURAL CF POINT DIFFERENTIAL (3 columns) ---
+
+  Source: src/models/neural_collaborative_filtering_point_differential.py :: NeuralCFPointDiffResult
+  Available: ALL rows (M 1985+, W 1998+).  0% NaN.
+
+  Same MLP-derived-embedding architecture as the win-probability NCF, but
+  predicts expected point differential (TeamA score − TeamB score) rather than
+  win probability.  Output transformation: 50 * tanh(x) → (−50, 50).
+  Trained with Huber loss (δ=4.0) and a ±4-point home-court score adjustment.
+  Falls back to compact features for seasons without detailed box scores
+  (M pre-2003, W pre-2010).
+
+  ncf_pd_predicted_diff              float64  0%
+      Predicted point differential (TeamA − TeamB) from the NCF point-diff
+      model.  Positive = model expects TeamA to win by that many points.
+
+  ncf_pd_predicted_diff_reverse      float64  0%
+      Predicted point differential (TeamB − TeamA).  Should be approximately
+      the negative of ncf_pd_predicted_diff (enforced via symmetry penalty
+      during training, mean deviation ~1.0 point).
+
+  ncf_pd_predicted_diff_avg          float64  0%
+      (ncf_pd_predicted_diff − ncf_pd_predicted_diff_reverse) / 2.
+      Antisymmetry-enforced average that cancels residual symmetry violations.
+      The cleanest single signal from this model for Stage 2 consumption.
+
+
+--- 3D. ELO FEATURES (12 columns) ---
+
+  Source: src/features/elo.py :: SeasonEloCalculator terminal ratings
+  Available: ALL rows (M 1985+, W 1998+).  0% NaN.
+
+  ELO uses a two-pass sequential algorithm over regular-season games:
+    - Pass 1: initialize from ConferenceEloSeeder (prior-season OOC + tourney
+      density), process all games chronologically.
+    - Pass 2: re-initialize from Pass 1 terminal ratings, process same games.
+  Three K-factors run in parallel: 15 (slow-adapting), 25 (moderate), 35 (fast).
+  Home advantage: +40 ELO to home team for expected-score calc only.
+  Terminal ratings are the end-of-regular-season values (after all DayNum ≤ 132 games).
+
+  A_elo_k15              float64  0%    TeamA terminal ELO, K=15
+  B_elo_k15              float64  0%    TeamB terminal ELO, K=15
+  elo_diff_k15           float64  0%    A_elo_k15 − B_elo_k15
+  elo_win_prob_k15       float64  0%    1 / (1 + 10^(−elo_diff_k15 / 400))
+
+  A_elo_k25              float64  0%    TeamA terminal ELO, K=25
+  B_elo_k25              float64  0%    TeamB terminal ELO, K=25
+  elo_diff_k25           float64  0%    A_elo_k25 − B_elo_k25
+  elo_win_prob_k25       float64  0%    1 / (1 + 10^(−elo_diff_k25 / 400))
+
+  A_elo_k35              float64  0%    TeamA terminal ELO, K=35
+  B_elo_k35              float64  0%    TeamB terminal ELO, K=35
+  elo_diff_k35           float64  0%    A_elo_k35 − B_elo_k35
+  elo_win_prob_k35       float64  0%    1 / (1 + 10^(−elo_diff_k35 / 400))
+
+
+--- 3E. SEED FEATURES (5 columns) ---
+
+  Source: MNCAATourneySeeds / WNCAATourneySeeds via data.get_seeds_with_numeric()
+  Available: ALL rows.  0% NaN.
+
+  A_seed                 float64  0%
+      TeamA's numeric tournament seed (1–16).
+
+  B_seed                 float64  0%
+      TeamB's numeric tournament seed (1–16).
+
+  seed_diff              float64  0%
+      A_seed − B_seed. Negative means TeamA is the better seed.
+
+  seed_sum               float64  0%
+      A_seed + B_seed. Low values = two top seeds (high-quality matchup).
+
+  same_region            int64    0%
+      1 if both teams are in the same tournament region, else 0.
+      ~95% of games are same-region (only Final Four + Championship are cross-region).
+
+
+--- 3F. CONFERENCE & CLUTCH FEATURES (25 columns) ---
+
+  Source: src/features/conference_features.py :: ConferenceFeatureBuilder
+  See also: src/features/conference_features_data_dictionary.txt
+
+  Per-team features (A_ and B_ prefixed):
+
+  {A,B}_conf_close_game_win_rate           float64  ~2%
+      Win rate in regular-season games decided by ≤ 4 points. NaN if zero
+      close games played. Captures clutch performance / mental toughness.
+
+  {A,B}_conf_close_game_count              float64  0%
+      Number of close games (≤ 4 point margin) played. Reliability indicator.
+
+  {A,B}_conf_reg_season_margin_avg         float64  0%
+      Average point margin in regular season (excluding conference tournament
+      games). Baseline for measuring tournament performance delta.
+
+  {A,B}_conf_conf_tourney_games_played     float64  ~30%
+      Number of conference tournament games played. NaN when no conference
+      tournament data exists for that season/gender.
+      Available: M 2001+, W 2002+.
+
+  {A,B}_conf_conf_tourney_win_rate         float64  ~30%
+      Win rate in conference tournament. Same availability as above.
+
+  {A,B}_conf_conf_tourney_margin_avg       float64  ~30%
+      Average point margin in conference tournament games.
+
+  {A,B}_conf_won_conf_tourney              float64  ~45%
+      1 if team won their conference tournament championship.
+      NaN for teams not identified as champion/runner-up/semifinalist
+      (eliminated earlier or no data). Higher NaN% than games_played because
+      only top 3 finishers get placements.
+
+  {A,B}_conf_conf_tourney_placement        float64  ~45%
+      1 = champion, 2 = runner-up, 3 = semifinalist.
+      NaN if eliminated before semifinals or no data.
+
+  {A,B}_conf_conf_standing_rank            float64  0%
+      Team's rank within their conference by in-conference regular-season
+      win rate (1 = best). Ties receive same rank (method='min').
+
+  {A,B}_conf_conf_tourney_overperformance  float64  ~45%
+      conf_standing_rank − conf_tourney_placement.
+      Positive = team overperformed expectations in conference tournament.
+
+  Difference features:
+
+  diff_conf_close_game_win_rate            float64  ~4%
+      A − B close game win rate. NaN if either team has NaN.
+
+  diff_conf_reg_season_margin_avg          float64  0%
+
+  diff_conf_conf_tourney_margin_avg        float64  ~31%
+
+  diff_conf_conf_standing_rank             float64  0%
+
+  diff_conf_conf_tourney_overperformance   float64  ~57%
+
+  Indicator:
+
+  has_conf_tourney_features                int64    0%
+      1 if conference tournament data exists for this (season, gender).
+      0 for M<2001, W<2002.
+
+
+--- 3G. SEASON SUMMARY FEATURES (21 columns) ---
+
+  Source: src/features/season_summary.py :: compute_season_summary()
+  Available: ALL rows (uses compact results only).  0% NaN.
+
+  These summarize each team's full regular season (DayNum ≤ 132).
+
+  Per-team features (A_ and B_ prefixed):
+
+  {A,B}_ss_win_rate                        float64  0%
+      Fraction of regular-season games won.
+
+  {A,B}_ss_pts_per_game                    float64  0%
+      Average points scored per game.
+
+  {A,B}_ss_opp_pts_per_game                float64  0%
+      Average points allowed per game.
+
+  {A,B}_ss_margin_avg                      float64  0%
+      Average point margin (scored − allowed).
+
+  {A,B}_ss_score_std                       float64  0%
+      Standard deviation of own scoring (ddof=0).
+
+  {A,B}_ss_games_played                    float64  0%
+      Number of regular-season games played (minimum 3 to be included).
+
+  {A,B}_ss_pythagorean_wp                  float64  0%
+      Pythagorean win expectancy: pts^e / (pts^e + opp_pts^e), e=10.25.
+      Measures "true" team quality by adjusting for close/blowout wins.
+
+  {A,B}_ss_sos_win_rate                    float64  0%
+      Strength of schedule: mean win rate of all opponents faced.
+
+  Difference features:
+
+  diff_ss_win_rate                         float64  0%
+  diff_ss_pts_per_game                     float64  0%
+  diff_ss_margin_avg                       float64  0%
+  diff_ss_pythagorean_wp                   float64  0%
+  diff_ss_sos_win_rate                     float64  0%
+
+
+--- 3H. TREE ENSEMBLE FEATURES (28 columns) ---
+
+  Source: src/models/tree_ensembles.py :: PointDiffModel, PointTotalModel
+  Available: M 2003+, W 2010+ only (requires detailed box scores).
+  NaN: ~44% of rows (all columns NaN together).
+
+  Matchup-level predictions (from CatBoost models trained on that season):
+
+  tree_pred_point_diff                     float64  44%
+      Predicted point differential (TeamA − TeamB). Antisymmetric.
+
+  tree_pred_point_diff_abs                 float64  44%
+      Absolute value of predicted point differential.
+
+  tree_pred_point_diff_reverse             float64  44%
+      Predicted differential from TeamB's perspective (≈ −tree_pred_point_diff).
+
+  tree_pred_point_total                    float64  44%
+      Predicted combined score (TeamA + TeamB). Symmetric.
+
+  tree_pred_point_total_reverse            float64  44%
+      Predicted total from TeamB's perspective (≈ same as tree_pred_point_total).
+
+  Per-team curated features (from FeatureBuilder.build_team_features, subset):
+
+  {A,B}_tree_team_net_rating               float64  44%
+      Offensive rating − defensive rating. Key composite metric.
+
+  {A,B}_tree_team_off_rating               float64  44%
+      Points per 100 possessions (offensive efficiency).
+
+  {A,B}_tree_team_def_rating               float64  44%
+      Opponent points per 100 possessions (defensive efficiency; lower = better).
+
+  {A,B}_tree_team_efg_pct                  float64  44%
+      Effective field goal percentage: (FGM + 0.5 × FGM3) / FGA.
+
+  {A,B}_tree_team_off_tov_pct              float64  44%
+      Turnover rate: TO / (FGA + 0.44 × FTA + TO).
+
+  {A,B}_tree_team_off_orb_pct              float64  44%
+      Offensive rebound rate: OR / (OR + opp_DR).
+
+  {A,B}_tree_team_possessions_per_game     float64  44%
+      Pace: estimated possessions per game.
+
+  Difference features:
+
+  diff_tree_team_net_rating                float64  44%
+  diff_tree_team_off_rating                float64  44%
+  diff_tree_team_def_rating                float64  44%
+  diff_tree_team_efg_pct                   float64  44%
+  diff_tree_team_off_tov_pct               float64  44%
+  diff_tree_team_off_orb_pct               float64  44%
+  diff_tree_team_possessions_per_game      float64  44%
+
+  Matchup interaction features:
+
+  matchup_off_vs_def_a                     float64  44%
+      A_tree_team_off_rating − B_tree_team_def_rating.
+      How TeamA's offense compares to TeamB's defense.
+
+  matchup_off_vs_def_b                     float64  44%
+      B_tree_team_off_rating − A_tree_team_def_rating.
+
+  Indicator:
+
+  has_tree_features                        int64    0%
+      1 if tree ensemble features available. 0 for M<2003, W<2010.
+
+
+--- 3I. MASSEY ORDINAL FEATURES (10 columns) ---
+
+  Source: src/features/massey.py :: compute_massey_aggregates()
+  Available: Men 2003+ only. Women have NO Massey ordinals in the data.
+  NaN: ~66% of rows.
+
+  Uses final rankings before tournament (RankingDayNum ≤ 133).
+  ~60 ranking systems contribute to aggregates (Sagarin, Pomeroy, BPI, etc.).
+
+  Per-team features (A_ and B_ prefixed):
+
+  {A,B}_massey_massey_median_rank          float64  66%
+      Median rank across all ranking systems.
+
+  {A,B}_massey_massey_mean_rank            float64  66%
+      Mean rank across all ranking systems.
+
+  {A,B}_massey_massey_std_rank             float64  66%
+      Standard deviation of ranks across systems. Low std = consensus;
+      high std = disagreement among rankers.
+
+  {A,B}_massey_massey_n_systems            float64  66%
+      Number of ranking systems that ranked this team.
+
+  Difference features:
+
+  diff_massey_massey_median_rank           float64  66%
+  diff_massey_massey_mean_rank             float64  66%
+
+  Indicator:
+
+  has_massey_features                      int64    0%
+      1 if Massey features available. 0 for all W rows + M<2003.
+
+
+--- 3I2. POM ORDINAL FEATURES (3 columns) ---
+
+  Source: src/features/pom_ordinal.py :: compute_pom_ordinal()
+  Augment script: scripts/augment_stage2_pom.py
+  Available: Men 2003+ only (same as Massey aggregates). Women = NaN.
+  NaN: ~66% of rows.
+  Re-run: Uses existing has_massey_features indicator (no new indicator column).
+
+  Extracts the KenPom/Pomeroy (POM) ranking individually from Massey ordinals,
+  using the most recent observation before the tournament (RankingDayNum ≤ 133).
+  Lower rank = stronger team (rank 1 is the best team).
+
+  A_pom_rank                               float64  66%
+      TeamA's POM ordinal rank. Range: 1 to ~360.
+
+  B_pom_rank                               float64  66%
+      TeamB's POM ordinal rank.
+
+  diff_pom_rank                            float64  66%
+      A_pom_rank − B_pom_rank. Negative means TeamA is ranked higher (stronger).
+
+
+================================================================================
+4. NaN AVAILABILITY MATRIX
+================================================================================
+
+Feature Group           Men Seasons    Women Seasons    Overall NaN %
+──────────────────────  ────────────   ──────────────   ─────────────
+CF + NCF + NCF PD       All (1985+)    All (1998+)      0%
+ELO                     All (1985+)    All (1998+)      0%
+Seeds                   All            All              0%
+Season Summary          All (1985+)    All (1998+)      0%
+Close Game Features     All            All              ~2% (only NaN
+                                                        if team had zero
+                                                        close games)
+Conf Tourney Features   2001+          2002+            ~30-45%
+Tree Ensembles          2003+          2010+            44%
+Massey Ordinals         2003+          NEVER            66%
+POM Ordinal             2003+          NEVER            66%
+
+NaN detail by season range:
+
+  1985–1997  M only:  CF, NCF, ELO, Seeds, Season Summary, Close Game
+                      MISSING: Conf tourney, Tree, Massey
+
+  1998–2000  M + W:   Same as above
+
+  2001–2002  M:       + Conf tourney features
+             W 2001:  No conf tourney
+             W 2002:  + Conf tourney features
+
+  2003–2009  M:       + Tree ensembles, Massey ordinals, POM ordinal (ALL features available)
+             W:       + Conf tourney (still no tree, Massey, or POM)
+
+  2010–2019  M:       ALL features available
+             W:       + Tree ensembles (still no Massey)
+
+  2020       EXCLUDED (no tournament games due to COVID)
+
+  2021–2025  Same as 2010–2019
+
+Key implication: only M 2003+ rows have ALL 123 features populated. The Stage 2
+model must handle NaN gracefully for earlier seasons and all women's seasons.
+
+
+================================================================================
+5. DATA SPLITTING STRATEGY
+================================================================================
+
+From stage2_strategy.txt, mapped to concrete row counts:
+
+  HOLDOUT (never seen during model development):
+    Seasons 2023, 2024, 2025 — both genders
+    ~402 tournament games (67 M × 3 + 67 W × 3)
+    Used ONLY for final pipeline validation before 2026 inference
+
+  EXCLUDED:
+    2020 — no tournament games (COVID). Not in dataset.
+
+  DEVELOPMENT POOL:
+
+    Train:      M 1985–2017, W 1998–2017           ~3,100 rows
+    Validation: M & W 2018, 2019                    ~268 rows
+    Test:       M & W 2021, 2022                    ~268 rows
+
+  TRAINING SEQUENCE:
+
+    Step 1: Train on Train split; use Validation for early stopping and
+            hyperparameter selection.
+
+    Step 2: Select champion model by Validation Brier score.
+
+    Step 3: Retrain champion on Train + Validation; evaluate on Test
+            (confirm no significant degradation).
+
+    Step 4: Retrain on all dev data (Train + Val + Test); evaluate on Holdout
+            (2023–2025) to confirm generalization.
+
+    Step 5: If Holdout OK: retrain on ALL data (including holdout) for final
+            2026 inference.
+
+  Note: Steps 4–5 involve retraining Stage 1 models for holdout/2026 seasons
+  from scratch (per-season, no cross-season leakage).
+
+
+================================================================================
+6. STAGE 2 MODELING GUIDANCE
+================================================================================
+
+--- 6A. Handling NaN ---
+
+  CatBoost / LightGBM:
+    - Both handle NaN natively. No special treatment needed.
+    - The has_tree_features, has_massey_features, has_conf_tourney_features
+      indicator columns let the model learn when NaN is informative (i.e.,
+      "data not available for this era" vs. "team truly has no value").
+
+  Neural Networks:
+    - Impute NaN → 0 AFTER standardization (zero-mean, unit-variance).
+    - Feed the three binary indicator columns as additional inputs so the
+      network can learn to ignore imputed zeros.
+    - Alternatively, use a mask-based attention mechanism that attends only
+      to non-NaN features.
+
+--- 6B. Feature Importance Expectations ---
+
+  Based on basketball analytics literature and competition experience, expect
+  these features to be most predictive (roughly ordered):
+
+    1. seed_diff — historically the strongest single predictor (~0.21 Brier alone)
+    2. elo_diff_k25 (or k15/k35) — calibrated team-strength differential
+    3. cf_logit_diff / ncf_logit_diff / ncf_pd_predicted_diff_avg — learned team-vs-team strength
+    4. diff_ss_margin_avg — simple but powerful regular-season margin
+    5. diff_massey_massey_median_rank — consensus ranking differential (M only)
+    6. diff_tree_team_net_rating — advanced box-score efficiency (where available)
+    7. diff_ss_pythagorean_wp — "true" team quality adjusted for game outcomes
+    8. diff_ss_sos_win_rate — strength of schedule correction
+    9. tree_pred_point_diff — CatBoost's direct prediction of the matchup
+   10. tournament_round — later rounds have more upsets / different dynamics
+
+  Many features are correlated (e.g., ELO diff, seed diff, win rate diff all
+  capture "team strength differential").  Model selection should include
+  regularization or feature selection to manage multicollinearity.
+
+--- 6C. Tournament Round as a Feature ---
+
+  tournament_round (0–6) captures that game dynamics change by round:
+    - First Four (0) and Round of 64 (1): closely seeded teams, less upset risk
+    - Sweet Sixteen (3) and beyond: survivor bias, fatigue, matchup specifics
+    - Championship (6): high-stakes, small sample
+
+  Two ways to use tournament_round:
+    1. As a standard feature: let the model learn round-specific adjustments
+    2. As a conditioning variable: train separate models or model components
+       for early vs. late rounds
+
+  For 2026 inference, you must predict ALL possible matchups (not just likely
+  bracket paths), so round is unknown at inference time.  Options:
+    - Use tournament_round during training but drop at inference (features are
+      still informative without it)
+    - At inference, predict for each possible round (e.g., 1-seed vs 16-seed
+      is most likely R64, 1-seed vs 2-seed is most likely Championship) and
+      weight by round probabilities
+    - Simplest: set tournament_round = -1 or mean(round) for all inference rows
+
+--- 6D. Model Candidates ---
+
+  1. CatBoost (primary candidate)
+     - Handles NaN natively; well-calibrated probabilities via log-loss
+     - Strong out-of-box performance; good with mixed feature types
+     - Use loss_function='Logloss' for probability calibration
+
+  2. LightGBM
+     - Faster training; comparison to CatBoost
+     - Also handles NaN natively
+
+  3. Neural Network (MLP or attention-based)
+     - Can model complex feature interactions
+     - Needs NaN imputation + indicators
+     - Per CLAUDE.md, a transformer/attention-based model is specified
+
+  4. Logistic Regression (baseline)
+     - Features: seed_diff, cf_logit_diff, ncf_logit_diff, elo_diff_k25
+     - Expected Brier ~0.20–0.22 with seed_diff alone
+
+  5. Stacking Ensemble
+     - Train CatBoost, LightGBM, neural net independently
+     - Stack via ridge regression on held-out validation predictions
+     - Compare best single model vs. ensemble on Test Brier score
+
+  Primary evaluation metric: Brier score = MSE of probability predictions.
+
+--- 6E. Antisymmetry Considerations ---
+
+  The dataset is NOT augmented with flipped rows (each game appears once).
+  The canonical orientation (TeamA = lower ID) means the model sees TeamA as
+  the lower-numbered team consistently.
+
+  For inference, predictions must satisfy P(A beats B) = 1 − P(B beats A).
+  Since the submission format always has lower ID first, this is naturally
+  satisfied.  But during model development, consider:
+    - Augmenting training data by swapping A/B and flipping the target
+      (doubles training set, enforces antisymmetry)
+    - Or using antisymmetric model architectures (e.g., features that are
+      all A−B differences, so swapping A/B negates them naturally)
+
+--- 6F. 2026 Inference ---
+
+  1. When Kaggle releases full 2026 regular-season data:
+     - Run the Stage 1 pipeline for 2026 (both genders)
+     - Compute all contextual features
+     - Build inference rows for all 132,133 possible matchups
+
+  2. The champion Stage 2 model (retrained on ALL historical data) predicts
+     P(TeamA beats TeamB) for each matchup.
+
+  3. Clamp predictions to [0.001, 0.999] to avoid extreme Brier penalties.
+
+  4. The build_dataset() method in Stage2DatasetBuilder can be adapted for
+     inference by creating rows for hypothetical matchups (all team pairs)
+     rather than actual tournament games.
+
+
+================================================================================
+7. DATA LEAKAGE SAFEGUARDS (VERIFIED)
+================================================================================
+
+  1. Stage 1 models trained ONLY on DayNum ≤ 132 for the same season         ✓
+  2. ELO uses terminal ratings — no tournament game updates                   ✓
+  3. Conference features use pre-NCAA-tournament data (DayNum ≤ 133)          ✓
+  4. Massey ordinals filtered to RankingDayNum ≤ 133                         ✓
+  5. Seeds are legitimate (known before tournament starts)                    ✓
+  6. No cross-season leakage — each season's Stage 1 is independent          ✓
+  7. target_a_wins correctly computed from game outcome                       ✓
+  8. Canonical orientation (TeamA < TeamB) is consistent across all rows      ✓
+
+
+================================================================================
+8. DATASET VERIFICATION RESULTS (as of 2026-03-14)
+================================================================================
+
+  Shape:                    4,302 rows × 123 columns                     ✓
+  Seasons:                  40 (1985–2025, excl 2020)                    ✓
+  Gender split:             M=2,585, W=1,717                             ✓
+  target_a_wins mean:       0.514 (reasonable — lower IDs win slightly
+                            more often, likely due to historical strength)  ✓
+  target_a_wins unique:     {0, 1}                                        ✓
+  TeamA < TeamB:            All rows                                      ✓
+  tournament_round unique:  {0,1,2,3,4,5,6}                              ✓
+  CF antisymmetry error:    0.08 mean                                     ✓
+  NCF antisymmetry error:   0.02 mean                                     ✓
+  NCF PD antisymmetry err:  ~1.0 points mean                              ✓
+  NCF PD NaN:               0                                             ✓
+  ELO NaN:                  0                                             ✓
+  seed_diff NaN:            0                                             ✓
+  NaN indicators correct:   has_tree=0 ↔ tree NaN, etc.                   ✓
+  Tree feature seasons:     M 2003+, W 2010+ (matches _DETAILED_MIN_SEASON) ✓
+  Massey feature seasons:   M 2003+ only (no women's Massey data)         ✓
+  POM ordinal NaN:          66.3% (all W + M<2003)                        ✓
+  POM rank range:           1–318 (where present)                         ✓
+  Conf tourney seasons:     M 2001+, W 2002+                              ✓
+  Games per season:         63 (pre-2001), 64 (2001-2010), 67 (2011+)     ✓
+                            66 for M/2021 (COVID bubble format)           ✓
+
+
+================================================================================
+END OF DOCUMENT
+================================================================================

@@ -1,0 +1,12 @@
+Model                    Split           # Regr         MAE           MSE    Accuracy
+-------------------------------------------------------------------------------------
+mae_residual_boosted_pd  in_sample           24      9.0484      129.0665      0.7495
+mae_residual_boosted_pd  test                24     10.5424      164.4780      0.7338
+franken_normal_quantile_gbtin_sample           24      9.0774      129.4020      0.7553
+franken_normal_quantile_gbttest                24     10.9833      180.6229      0.6996
+franken_normal_mlp       in_sample           27      9.0270      128.3138      0.7520
+franken_normal_mlp       test                27     10.5263      164.1549      0.7148
+xgb_mae_point_diff       in_sample           24      7.9079      107.4653      0.7751
+xgb_mae_point_diff       test                24     10.7215      167.0830      0.7186
+unconstrained_quantile_mlp         in_sample           27      9.0350      128.3858      0.7473
+unconstrained_quantile_mlp         test                27     10.4858      163.0639      0.7224

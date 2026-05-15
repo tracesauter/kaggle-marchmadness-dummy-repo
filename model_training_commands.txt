@@ -1,0 +1,46 @@
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_benchmarks.py
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_transformer.py
+
+PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_custom_gbt.py
+
+MP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python -m src.models.neural_collaborative_filtering_point_differential
+
+# OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_xgboost.py
+
+PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_xgboost.py --n-workers 4 --n-configs 120
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_custom_gbt.py --n-workers 4 --n-configs 75
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/run_holdout_evaluation.py --n-workers 4
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_split_normal_gbt.py --n-configs 150 --n-workers 4
+
+PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_residual_boosted.py --n-configs 40
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/run_2026_inference.py --n-workers 4 --n-xgb-configs 250
+
+PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_franken_normal_mlp.py --n-configs 30
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_franken_normal_gbt.py --n-workers 4 --n-configs 10
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/run_franken_normal_gbt_holdout.py --n-configs 150 --n-workers 4
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_mae_point_diff.py --n-configs 40
+
+PYTHONPATH=. python scripts/train_franken_normal_transformer.py --n-configs 30
+PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_franken_normal_transformer.py --n-configs 30
+
+modal run scripts/modal_train_franken_normal_transformer.py --n-configs 30
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/run_side_challenge_2026_inference.py [--n-mae-configs 40] [--n-xgb-configs 60] [--n-fnmlp-configs 30] [--device cpu]
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/run_side_challenge_2026_inference.py
+
+PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/fetch_tournament_actuals.py
+
+PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/train_stage2_mlp_fuzzy_classifier.py --n-configs 30
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/run_holdout_mlp_trio.py --n-fnmlp-configs 30 --n-uqmlp-configs 30 --n-fuzzy-configs 40
+
+OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 PYTHONPATH=/home/tracesauter/kaggle/marchmadness2026 /home/tracesauter/miniforge3/envs/marchmadness/bin/python scripts/run_mlp_trio_2026_inference.py --n-fnmlp-configs 30 --n-uqmlp-configs 30 --n-fuzzy-configs 40

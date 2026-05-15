@@ -1,0 +1,302 @@
+% !TEX TS-program = xelatex
+% !TEX encoding = UTF-8 Unicode
+\PassOptionsToPackage{svgnames}{xcolor}
+\documentclass[11pt,a4paper,english]{article} % document type and language
+
+\usepackage[l2tabu,orthodox]{nag}  % force newer (and safer) LaTeX commands
+\usepackage[utf8]{inputenc}        % set character set to support some UTF-8
+                                   %   (unicode). Do NOT use this with
+                                   %   XeTeX/LuaTeX!
+\usepackage{babel}                 % multi-language support
+\usepackage{sectsty}               % allow redefinition of section command formatting
+\usepackage{tabularx}              % more table options
+\usepackage{titling}               % allow redefinition of title formatting
+\usepackage{imakeidx}              % create and index of words
+\usepackage{xcolor}                % more colour options
+\usepackage{enumitem}              % more list formatting options
+\usepackage{tocloft}               % redefine table of contents, new list like objects
+\usepackage{amsmath}
+\DeclareMathOperator*{\argmax}{arg\,max}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\usepackage{amsfonts}
+\usepackage{amssymb}
+\usepackage{cancel}                % cancel out terms in equations
+\usepackage{float}
+
+\usepackage{tikz}                  % drawing package
+
+\usepackage{array}                 % more table options
+
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+\usepackage{multicol}
+
+\usepackage{listings}              % code formatting
+\usepackage{soul}                  % highlighting
+
+% Define custom colors for syntax highlighting
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+% Set up listings options
+\lstset{ 
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2,
+    language=Python
+}
+
+\lstdefinelanguage{R}{
+  keywords={function, if, else, for, while, repeat, break, return, next, TRUE, FALSE, NULL, Inf, NaN, NA, ifelse, runif, hist},
+  sensitive=true,
+  comment=[l]{\#},
+  morecomment=[s]{/*}{*/},
+  string=[b]",
+  string=[b]'
+}
+
+\lstdefinestyle{R}{
+    language=R,
+    basicstyle=\ttfamily\footnotesize,
+    backgroundcolor=\color{backcolour},
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    identifierstyle=\color{black}, % This ensures function names stay black
+    breakatwhitespace=false,
+    breaklines=true,
+    captionpos=b,
+    keepspaces=true,
+    numbers=left,
+    numbersep=5pt,
+    showspaces=false,
+    showstringspaces=false,
+    showtabs=false,
+    tabsize=2
+}
+
+\usepackage{bm}
+
+% \pagecolor[rgb]{0,0,0} %black
+
+% \color[rgb]{0.5,0.5,0.5} %grey
+
+% define tables with fixed column width
+\newcolumntype{L}[1]{>{\raggedright\let\newline\\\arraybackslash\hspace{0pt}}m{#1}}
+\newcolumntype{C}[1]{>{\centering\let\newline\\\arraybackslash\hspace{0pt}}m{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\let\newline\\\arraybackslash\hspace{0pt}}m{#1}}
+
+\usepackage{fancyhdr} % Custom headers and footers
+
+% Set up fancyhdr
+\fancyhf{}  % Clear default header/footer
+\fancyfoot[C]{\thepage}
+
+% Ensure page number is at the absolute bottom
+\renewcommand{\headrulewidth}{0pt}  % Remove header line
+\renewcommand{\footrulewidth}{0pt}  % Remove footer line
+\setlength{\footskip}{40pt}         % Increase distance between text and footer
+
+\usepackage[centering,noheadfoot,margin=0.9in,bottom=1in,footskip=40pt]{geometry}
+\setlength{\parindent}{0cm}
+\setlength{\parskip}{2ex plus 0.5ex minus 0.2ex} % whitespace between paragraphs
+
+% set TOC margins
+\setlength{\cftbeforesecskip}{15pt} % skip in TOC
+% also possible (incl. variants): \setlength{\cftbeforechapskip}{10pt}
+
+\usepackage{parskip}
+
+\setlength{\columnsep}{20pt} % Adjust space between columns
+\setlength{\columnseprule}{0.4pt} % Adjust width of the separation rule
+\def\columnseprulecolor{\color{lightgray}} % Set color of the separation rule
+
+\usepackage{caption}
+% \captionsetup{font=small,labelfont=bf} % Set caption options
+\captionsetup{font=scriptsize} % Set caption options
+
+\begin{document}
+  \title{Skew-Normal Distribution Math}
+  \author{Trace Sauter}
+  \date{\today}
+  \maketitle
+
+  \vspace{1cm}
+
+  \section{Skew-Normal Distribution}
+  We have
+  \begin{align*}
+    f(x; \xi, \omega, \alpha) &= \frac{2}{\omega\sqrt{2\pi}} \exp\left(-\frac{(x - \xi)^2}{2\omega^2}\right) \int_{-\infty}^{\alpha \cdot \frac{x - \xi}{\omega}} \frac{1}{\sqrt{2\pi}} e^{-\frac{t^2}{2}} dt \\
+    &= \frac{2}{\omega} \phi\left(\frac{x - \xi}{\omega}\right) \Phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)
+  \end{align*}
+  So
+  \begin{equation}
+    f(x; \xi, \omega, \alpha) = \frac{2}{\omega} \phi\left(\frac{x - \xi}{\omega}\right) \Phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)
+  \end{equation}
+  \paragraph{Negative Log-Likelihood}
+  We can find the negative log-likelihood as follows:
+  \begin{align*}
+    -\log f(x; \xi, \omega, \alpha) &= -\log\left(\frac{2}{\omega} \phi\left(\frac{x - \xi}{\omega}\right) \Phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)\right) \\
+    &= -\log\left(\frac{2}{\omega}\right) - \log\left(\phi\left(\frac{x - \xi}{\omega}\right)\right) - \log\left(\Phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)\right) \\
+    &= -\log(2) + \log(\omega) + \frac{1}{2}\log(2\pi) + \frac{(x - \xi)^2}{2\omega^2} - \log\left(\Phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)\right)
+  \end{align*}
+  So if we ignore the constant terms \(-\log(2)\) and \(\frac{1}{2}\log(2\pi)\), we have
+  \begin{equation}
+    \mathcal{L}(\xi, \omega, \alpha) = \log(\omega) + \frac{(x - \xi)^2}{2\omega^2} - \log\left(\Phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)\right)
+  \end{equation}
+
+  And we can take
+  \begin{align*}
+    \frac{\partial \mathcal{L}}{\partial \xi} &= -\frac{x - \xi}{\omega^2} + \frac{\alpha}{\omega} \cdot \frac{\phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)}{\Phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)} \\
+    \frac{\partial \mathcal{L}}{\partial \omega} &= \frac{1}{\omega} - \frac{(x - \xi)^2}{\omega^3} + \frac{\alpha (x - \xi)}{\omega^2} \cdot \frac{\phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)}{\Phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)} \\
+    \frac{\partial \mathcal{L}}{\partial \alpha} &= -\frac{(x - \xi)}{\omega} \cdot \frac{\phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)}{\Phi\left(\alpha \cdot \frac{x - \xi}{\omega}\right)}
+  \end{align*}
+
+  \paragraph{Median L1 Penalty}
+  If our model is well calibrated, half of the data should be above the model-conditioned median and half should be below. So we can incorporate a nudge to our gradient descent optimization to encourage this.
+
+  We would want
+  \begin{equation}
+    \frac{\partial}{\partial F^{-1}\left(0.5\right)} \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)} = \begin{cases}
+      \lambda & \text{if } x < F^{-1}\left(0.5\right) \\
+      -\lambda & \text{if } x > F^{-1}\left(0.5\right) \\
+      0 & \text{if } x = F^{-1}\left(0.5\right)
+    \end{cases}
+  \end{equation}
+  The logic here is: the partial derivative is the ``direction'' that increases loss. If a ground truth observation is less than the model-conditioned median, then loss is positive. And the farther above the ground truth the median is, the larger loss would be. So increasing the model-conditioned median would increase loss, implying that the gradient should be positive. Conversely, if a ground truth observation is greater than the model-conditioned median, then loss is positive. And the farther below the ground truth the median is, the larger loss would be. So decreasing the model-conditioned median would increase loss, implying that the gradient should be negative.
+
+  But this, by itself, isn't directly implementable. We need to apply gradients to the \(\xi, \omega, \alpha\) parameters. So we can use the following logic:
+
+  \textbf{To find the gradient with respect to \(\xi\) of the median L1 penalty term, we can apply the chain rule:}
+  \begin{align*}
+    \frac{\partial}{\partial \xi} \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)} &= \frac{\partial \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)}}{\partial F^{-1}\left(0.5\right)} \cdot \frac{\partial F^{-1}\left(0.5\right)}{\partial \xi}
+  \end{align*}
+  And we can find \(\frac{\partial F^{-1}\left(0.5\right)}{\partial \xi}\) as follows:
+  \footnotesize
+  \begin{align*}
+    F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right) &= 0.5 \\
+    \frac{\partial}{\partial \xi} F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right) &= 0 \\
+    \frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)}{\partial F^{-1}\left(0.5, \xi, \omega, \alpha\right)} \cdot \frac{\partial F^{-1}\left(0.5, \xi, \omega, \alpha\right)}{\partial \xi} + \frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)}{\partial \xi} &= 0 \\
+    f\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right) \cdot \frac{\partial F^{-1}\left(0.5, \xi, \omega, \alpha\right)}{\partial \xi} + \frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)}{\partial \xi} &= 0 \\
+    \frac{\partial F^{-1}\left(0.5, \xi, \omega, \alpha\right)}{\partial \xi} &= -\frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right) / \partial \xi}{f\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)} \\
+  \end{align*}
+  \normalsize
+
+  If we substitute \(z = (k - \xi) / \omega\) in the skew normal pdf/cdf, we have
+  \begin{align*}
+    F(k) &= \int_{-\infty}^{z} 2 \phi(t) \Phi(\alpha t) dt \\
+  \end{align*}
+  where \(\phi(t)\) is the standard normal pdf and \(\Phi(t)\) is the standard normal cdf. Also note that we invoked the implicit function theorem above when we wrote
+  \[
+    \frac{\partial F^{-1}\left(0.5, \xi, \omega, \alpha\right)}{\partial \xi} = -\frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right) / \partial \xi}{f\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)}
+  \]
+
+  And here, when we take
+  \[
+    \frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)}{\partial \xi}
+  \]
+  we are fixing the value of \(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\) and treating it as a constant with respect to \(\xi\) rather than letting it vary. The variation in \(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\) with respect to \(\xi\) is captured in the term \(\frac{\partial F^{-1}\left(0.5, \xi, \omega, \alpha\right)}{\partial \xi}\) that we are multiplying by when we apply the chain rule to get \(\frac{\partial}{\partial \xi} \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)}\).
+  
+  So we can find \(\frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)}{\partial \xi}\) as follows:
+  \begin{align*}
+    \frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)}{\partial \xi} &= \frac{\partial}{\partial \xi} \int_{-\infty}^{z} 2 \phi(t) \Phi(\alpha t) dt \\
+    &= 2 \phi(z) \Phi(\alpha z) \cdot \frac{\partial z}{\partial \xi} \\
+    &= 2 \phi(z) \Phi(\alpha z) \cdot \left(-\frac{1}{\omega}\right) \\
+    &= -\frac{2}{\omega} \phi(z) \Phi(\alpha z) \\
+    &= -f\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)
+  \end{align*}
+
+  Now we had
+  \begin{align*}
+    \frac{\partial F^{-1}\left(0.5, \xi, \omega, \alpha\right)}{\partial \xi} &= -\frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right) / \partial \xi}{f\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)} \\
+  \end{align*}
+  So we can plug in to get
+  \begin{align*}
+    \frac{\partial F^{-1}\left(0.5, \xi, \omega, \alpha\right)}{\partial \xi} &= -\frac{\left(-f\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)\right)}{f\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)} \\
+    &= 1
+  \end{align*}
+  So we can plug back in to 
+  \begin{align*}
+    \frac{\partial}{\partial \xi} \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)} &= \frac{\partial \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)}}{\partial F^{-1}\left(0.5\right)} \cdot \frac{\partial F^{-1}\left(0.5\right)}{\partial \xi}
+  \end{align*}
+  to get
+  \begin{align*}
+    \frac{\partial}{\partial \xi} \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)} &= \frac{\partial \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)}}{\partial F^{-1}\left(0.5\right)} \cdot 1 \\
+    &= \begin{cases}
+      \lambda & \text{if } x < F^{-1}\left(0.5\right) \\
+      -\lambda & \text{if } x > F^{-1}\left(0.5\right) \\
+      0 & \text{if } x = F^{-1}\left(0.5\right)
+    \end{cases} \\
+  \end{align*}
+  While we've already done the work to derive this mathematically, let's note that this makes intuitive sense: \(\xi\) is the location parameter, so if our conditional median is under-predicted (ie - it's less than the median observed value in our training data), then we want to nudge \(\xi\) up - meaning that the gradient of loss should be negative, and conversely if we overpredict the median then we want the gradient to be positive so that the negative gradient nudges our location parameter \(\xi\) down.
+
+  \textbf{To find the gradient with respect to \(\omega\) of the median L1 penalty term, we can apply the chain rule:}
+  \begin{align*}
+    \frac{\partial}{\partial \omega} \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)} &= \frac{\partial \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)}}{\partial F^{-1}\left(0.5\right)} \cdot \frac{\partial F^{-1}\left(0.5\right)}{\partial \omega}
+  \end{align*}
+  We can find \(\frac{\partial F^{-1}\left(0.5, \xi, \omega, \alpha\right)}{\partial \omega}\) as follows:
+  \begin{align*}
+    \frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)}{\partial \omega} &= \frac{\partial}{\partial \omega} \int_{-\infty}^{z} 2 \phi(t) \Phi(\alpha t) dt \\
+    &= 2 \phi(z) \Phi(\alpha z) \cdot \frac{\partial z}{\partial \omega} \\
+  \end{align*}
+  And let's recall that \(z = (k - \xi) / \omega\), so \(\partial z / \partial \omega = -(k - \xi) \omega^{-2} = -z / \omega\). So we have
+  \begin{align*}
+    \frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)}{\partial \omega} &= 2 \phi(z) \Phi(\alpha z) \cdot \frac{\partial z}{\partial \omega} \\
+    &= 2 \phi(z) \Phi(\alpha z) \cdot \left(-\frac{z}{\omega}\right) \\
+    &= -\frac{2z}{\omega} \phi(z) \Phi(\alpha z) \\
+    &= -z f\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)
+  \end{align*}
+  So we can plug in to get
+  \begin{align*}
+    \frac{\partial F^{-1}\left(0.5, \xi, \omega, \alpha\right)}{\partial \omega} &= -\frac{\partial F\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right) / \partial \omega}{f\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)} \\
+    &= -\frac{-z f\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)}{f\left(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\right)} \\
+    &= z
+  \end{align*}
+  So we can plug back in to
+  \begin{align*}
+    \frac{\partial}{\partial \omega} \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)} &= \frac{\partial \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)}}{\partial F^{-1}\left(0.5\right)} \cdot \frac{\partial F^{-1}\left(0.5\right)}{\partial \omega}
+  \end{align*}
+  to get
+  \begin{align*}
+    \frac{\partial}{\partial \omega} \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)} &= \frac{\partial \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)}}{\partial F^{-1}\left(0.5\right)} \cdot z \\
+    &= \begin{cases}
+      \lambda \cdot z & \text{if } x < F^{-1}\left(0.5\right) \\
+      -\lambda \cdot z & \text{if } x > F^{-1}\left(0.5\right) \\
+      0 & \text{if } x = F^{-1}\left(0.5\right)
+    \end{cases} \\
+  \end{align*}
+  Note that \(z = (k - \xi) / \omega\), and in this case, \(k\) is the value of \(F^{-1}\left(0.5, \xi, \omega, \alpha\right)\) - ie the conditional median. So we can rewrite this as
+  \begin{align*}
+    \frac{\partial}{\partial \omega} \mathcal{L}_{\text{L1} F^{-1}\left(0.5\right)} &= \begin{cases}
+      \lambda \cdot (F^{-1}\left(0.5, \xi, \omega, \alpha\right) - \xi) / \omega & \text{if } x < F^{-1}\left(0.5\right) \\
+      -\lambda \cdot (F^{-1}\left(0.5, \xi, \omega, \alpha\right) - \xi) / \omega & \text{if } x > F^{-1}\left(0.5\right) \\
+      0 & \text{if } x = F^{-1}\left(0.5\right)
+    \end{cases} \\
+  \end{align*}
+  Intuitively, we can think of this in cases (for the below cases, we'll use \(m\) to denote the conditionally expected median and we'll use \(z_m\) to denote the value of \(z\) at the median, which is \((F^{-1}\left(0.5, \xi, \omega, \alpha\right) - \xi) / \omega\)):
+  \begin{itemize}
+    \item \textbf{Case 1: \(x < m\) and \(m > \xi\) (so \(z_m > 0\))}: Here the gradient is \(\lambda z_m\) which is greater than 0, so gradient descent (which goes in the direction of the negative gradient) decreases \(\omega\). The observed value is below the median, so we want to push the median down. Since the median is above \(\xi\), shrinking \(\omega\) pulls it toward \(\xi\) - downward toward the observation. This is the correct behavior.
+    \item \textbf{Case 2: \(x < m\) and \(m < \xi\) (so \(z_m < 0\))}: Here the gradient is \(\lambda z_m\) which is less than 0, so gradient descent increases \(\omega\). The observed value is below the median, so we want to push the median down. Since the median is below \(\xi\), increasing \(\omega\) pushes it away from \(\xi\) - further downward toward the observation. This is the correct behavior.
+    \item \textbf{Case 3: \(x > m\) and \(m > \xi\) (so \(z_m > 0\))}: Here the gradient is \(-\lambda z_m\) which is less than 0, so gradient descent increases \(\omega\). The observed value is above the median, so we want to push the median up. Since the median is above \(\xi\), increasing \(\omega\) pushes it away from \(\xi\) - further upward toward the observation. This is the correct behavior.
+    \item \textbf{Case 4: \(x > m\) and \(m < \xi\) (so \(z_m < 0\))}: Here the gradient is \(-\lambda z_m\) which is greater than 0, so gradient descent decreases \(\omega\). The observed value is above the median, so we want to push the median up. Since the median is below \(\xi\), shrinking \(\omega\) pulls it toward \(\xi\) - upward toward the observation. This is the correct behavior.
+  \end{itemize}
+  Of course, the edge case is when \(m = \xi\) (so \(z_m = 0\)) - in this case, the gradient is 0 so we don't update \(\omega\). This makes intuitive sense because when the median is equal to \(\xi\), then changing \(\omega\) doesn't change the median at all (since \(\omega\) effectively scales distances from \(\xi\), if the median is right on top of \(\xi\) then scaling distances from \(\xi\) doesn't change where the median is), so there's no point in updating \(\omega\) to try to nudge the median up or down.
+
+\end{document}

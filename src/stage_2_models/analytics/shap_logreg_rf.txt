@@ -1,0 +1,48 @@
+SHAP Feature Importance (mean |SHAP|) — logreg_rf
+============================================================
+Rank  Feature                                            Mean |SHAP|
+--------------------------------------------------------------------
+1     ncf_logit_diff                                        0.690601
+2     B_ss_pythagorean_wp                                   0.548730
+3     B_ss_margin_avg                                       0.535200
+4     A_conf_reg_season_margin_avg                          0.363150
+5     B_ss_games_played                                     0.274121
+6     A_elo_k15                                             0.179039
+7     A_ss_games_played                                     0.172986
+8     elo_win_prob_k15                                      0.171656
+9     A_ss_win_rate                                         0.144940
+10    cf_logit_diff                                         0.126571
+11    A_conf_close_game_count                               0.121787
+12    B_conf_reg_season_margin_avg                          0.100566
+13    A_conf_close_game_win_rate                            0.093334
+14    B_conf_close_game_win_rate                            0.091417
+15    B_ss_pts_per_game                                     0.091201
+16    B_seed                                                0.083221
+17    B_ss_win_rate                                         0.082773
+18    B_ss_sos_win_rate                                     0.064757
+19    B_elo_k35                                             0.064675
+20    A_ss_pts_per_game                                     0.042676
+21    B_conf_close_game_count                               0.037848
+22    A_conf_conf_standing_rank                             0.036962
+23    B_ss_score_std                                        0.024230
+24    B_conf_conf_standing_rank                             0.021398
+25    B_elo_k15                                             0.021163
+26    ctx_gender                                            0.021019
+27    same_region                                           0.017674
+28    B_elo_k25                                             0.010357
+29    A_ss_score_std                                        0.007674
+30    A_seed                                                0.006522
+31    cf_prob_b_wins                                        0.005346
+32    cf_prob_a_wins                                        0.000000
+33    A_ss_sos_win_rate                                     0.000000
+34    ncf_prob_a_wins                                       0.000000
+35    ncf_prob_b_wins                                       0.000000
+36    A_ss_pythagorean_wp                                   0.000000
+37    A_elo_k25                                             0.000000
+38    A_elo_k35                                             0.000000
+39    A_ss_margin_avg                                       0.000000
+40    B_ss_opp_pts_per_game                                 0.000000
+41    A_ss_opp_pts_per_game                                 0.000000
+42    elo_win_prob_k25                                      0.000000
+43    elo_win_prob_k35                                      0.000000
+44    has_conf_tourney_features                             0.000000

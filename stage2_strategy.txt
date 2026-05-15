@@ -1,0 +1,460 @@
+================================================================================
+STAGE 2 TOURNAMENT PREDICTION — DATASET & MODEL STRATEGY
+March Madness 2026 Kaggle Competition
+================================================================================
+
+PURPOSE
+-------
+This document specifies how to construct the Stage 2 tabular dataset from
+Stage 1 model outputs and contextual features, and the end-to-end strategy for
+developing the Stage 2 tournament prediction model.
+
+The Stage 2 model is trained on ALL historical NCAA tournament games (pooled
+across seasons, both genders) and predicts P(lower_TeamID beats higher_TeamID)
+for every possible matchup.  It is evaluated on Brier score (MSE of probability
+predictions).
+
+
+================================================================================
+1. END-TO-END PIPELINE
+================================================================================
+
+  Phase A — Dataset Construction:
+    For each historical tournament season:
+      1. Train Stage 1 models on that season's regular season (DayNum ≤ 132)
+      2. Compute per-team features (ELO, conference, seeds, Massey, etc.)
+      3. Extract matchup-level predictions for each tournament game
+      4. Assemble one row per tournament game in canonical orientation
+    Save dataset as parquet (~4,200 rows × ~109 features)
+
+  Phase B — Model Development:
+    1. Split dataset into Train / Validation / Test / Holdout
+    2. Train multiple model candidates (CatBoost, LightGBM, neural net, etc.)
+    3. Select champion or ensemble on validation Brier score
+    4. Confirm on test split, then holdout
+    5. Retrain on all data for final 2026 inference
+
+  Phase C — 2026 Submission:
+    1. Train Stage 1 models on 2026 regular season data
+    2. Retrain champion Stage 2 on ALL historical tournament data
+    3. Predict all 132,133 possible matchups → submission CSV
+
+
+================================================================================
+2. ROW ORIENTATION & TARGET
+================================================================================
+
+Each row = one historical NCAA tournament game, oriented canonically:
+
+  TeamA = min(WTeamID, LTeamID)    — the lower team ID
+  TeamB = max(WTeamID, LTeamID)    — the higher team ID
+  target_a_wins = 1 if WTeamID == TeamA else 0
+
+This matches the submission format {Season}_{LowerID}_{HigherID} exactly.
+
+Metadata columns (not model features):
+  Season, DayNum, TeamA, TeamB, target_a_wins
+
+
+================================================================================
+3. FEATURE SPECIFICATION
+================================================================================
+
+--- 3A. STAGE 1 MODEL OUTPUTS (matchup-level) ---
+
+  Collaborative Filtering (all seasons: M 1985+, W 1998+):
+    cf_prob_a_wins         P(TeamA beats TeamB) from CF model
+    cf_prob_b_wins         P(TeamB beats TeamA) from CF model
+    cf_logit_diff          logit(P_a) - logit(P_b)
+
+  Neural Collaborative Filtering (all seasons: M 1985+, W 1998+):
+    ncf_prob_a_wins        P(TeamA beats TeamB) from NCF model
+    ncf_prob_b_wins        P(TeamB beats TeamA) from NCF model
+    ncf_logit_diff         logit(P_a) - logit(P_b)
+
+  Tree Ensembles (M 2003+, W 2010+ only):
+    tree_pred_point_diff       predicted point differential (A - B)
+    tree_pred_point_diff_abs   absolute predicted differential
+    tree_pred_point_total      predicted total points
+
+--- 3B. ELO FEATURES (terminal ratings, end of regular season) ---
+
+  All seasons (M 1985+, W 1998+):
+    A_elo_k15, A_elo_k25, A_elo_k35     TeamA terminal ELO (3 K-factors)
+    B_elo_k15, B_elo_k25, B_elo_k35     TeamB terminal ELO
+    elo_diff_k15, elo_diff_k25, elo_diff_k35     A minus B
+    elo_win_prob_k15, elo_win_prob_k25, elo_win_prob_k35   implied P(A beats B)
+
+  NOTE: Use terminal ELO (end of regular season DayNum=132).  Do NOT update
+  ELO during tournament games.
+
+--- 3C. SEED FEATURES (all tournament seasons) ---
+
+    A_seed             TeamA numeric seed (1-16)
+    B_seed             TeamB numeric seed (1-16)
+    seed_diff          A_seed − B_seed
+    seed_sum           A_seed + B_seed (proxy for game quality)
+    same_region        1 if both teams in same tournament region
+
+--- 3D. CONFERENCE FEATURES (per team, A_ and B_ prefixed) ---
+
+  From compute_conference_features():
+
+  Always available (all seasons):
+    {A,B}_close_game_win_rate      win rate in games decided by ≤ 4 points
+    {A,B}_close_game_count         number of close games
+    {A,B}_reg_season_margin_avg    average point margin in regular season
+
+  Conference tournament data required (M 2001+, W 2002+):
+    {A,B}_conf_tourney_games_played
+    {A,B}_conf_tourney_win_rate
+    {A,B}_conf_tourney_margin_avg
+    {A,B}_won_conf_tourney         1 if conference champion
+    {A,B}_conf_tourney_placement   1=champion, 2=runner-up, 3=semifinalist
+    {A,B}_conf_standing_rank       rank within conference by reg season record
+    {A,B}_conf_tourney_overperformance    standing_rank − placement
+
+  Difference features:
+    diff_close_game_win_rate
+    diff_reg_season_margin_avg
+    diff_conf_tourney_margin_avg
+    diff_conf_standing_rank
+    diff_conf_tourney_overperformance
+
+--- 3E. COMPACT SEASON SUMMARY (per team, A_ and B_ prefixed) ---
+
+  NEW MODULE: src/features/season_summary.py
+  Available for ALL seasons (uses only compact results).
+
+    {A,B}_win_rate               overall win rate
+    {A,B}_pts_per_game           points scored per game
+    {A,B}_opp_pts_per_game       points allowed per game
+    {A,B}_margin_avg             average point margin
+    {A,B}_score_std              scoring variance
+    {A,B}_games_played           sample size
+    {A,B}_pythagorean_wp         Pythagorean win expectancy
+    {A,B}_sos_win_rate           strength of schedule (mean opp win rate)
+
+  Differences:
+    diff_win_rate
+    diff_pts_per_game
+    diff_margin_avg
+    diff_pythagorean_wp
+    diff_sos_win_rate
+
+--- 3F. TREE ENSEMBLE PER-TEAM FEATURES (curated subset, A_ and B_ prefixed) ---
+
+  Available M 2003+, W 2010+ only.  Curated to avoid overfitting (~109 features
+  total vs ~4,200 rows).
+
+  Per-team metrics (from FeatureBuilder.build_team_features):
+    {A,B}_tree_net_rating              off_rating − def_rating
+    {A,B}_tree_off_rating              points per 100 possessions
+    {A,B}_tree_def_rating              points allowed per 100 possessions
+    {A,B}_tree_efg_pct                 effective FG%
+    {A,B}_tree_off_tov_pct             turnover rate
+    {A,B}_tree_off_orb_pct             offensive rebound rate
+    {A,B}_tree_possessions_per_game    pace
+
+  Differences:
+    diff_tree_net_rating
+    diff_tree_off_rating
+    diff_tree_def_rating
+    diff_tree_efg_pct
+    diff_tree_off_tov_pct
+    diff_tree_off_orb_pct
+    diff_tree_possessions_per_game
+
+  Matchup interactions:
+    matchup_off_vs_def_a     A_tree_off_rating − B_tree_def_rating
+    matchup_off_vs_def_b     B_tree_off_rating − A_tree_def_rating
+
+--- 3G. MASSEY ORDINAL AGGREGATES (per team, A_ and B_ prefixed) ---
+
+  NEW MODULE: src/features/massey.py
+  Available M 2003+ only.  Women's Massey ordinals do not exist → NaN.
+
+  Uses final rankings before tournament (RankingDayNum ≤ 133, or latest available):
+    {A,B}_massey_median_rank       median rank across all systems
+    {A,B}_massey_mean_rank         mean rank across all systems
+    {A,B}_massey_std_rank          rank dispersion across systems
+    {A,B}_massey_n_systems         number of systems with a ranking
+
+  Differences:
+    diff_massey_median_rank
+    diff_massey_mean_rank
+
+--- 3H. AVAILABILITY INDICATORS & CONTEXT ---
+
+    has_tree_features          1 if tree ensemble features available for this row
+    has_massey_features        1 if Massey ordinal features available
+    has_conf_tourney_features  1 if conference tournament features available
+    ctx_gender                 0=Men, 1=Women
+
+--- 3I. FEATURE COUNT SUMMARY ---
+
+  Group                                  Count (approx)
+  ─────────────────────────────────────  ──────────────
+  Stage 1 model outputs (CF+NCF+tree)   9
+  ELO features                          12
+  Seed features                         5
+  Conference features (A+B+diffs)       ~25
+  Compact season summary (A+B+diffs)    ~21
+  Tree per-team curated (A+B+diffs)     ~23
+  Massey aggregates (A+B+diffs)         ~10
+  Availability indicators + context     4
+  ─────────────────────────────────────  ──────────────
+  TOTAL                                 ~109
+
+
+================================================================================
+4. DATA AVAILABILITY BY SEASON
+================================================================================
+
+  Season Range   Gender  Compact  Detailed  ConfTourney  Massey  TourneyGames
+  ───────────    ──────  ───────  ────────  ───────────  ──────  ────────────
+  1985-1997      M       Yes      No        No           No      ~65/yr
+  1998-2000      M       Yes      No        No           No      ~65/yr
+  1998-2000      W       Yes      No        No           No      ~63/yr
+  2001-2002      M       Yes      No        Yes          No      ~65/yr
+  2001           W       Yes      No        No           No      ~63/yr
+  2002           W       Yes      No        Yes          No      ~63/yr
+  2003-2009      M       Yes      Yes       Yes          Yes     ~67/yr
+  2003-2009      W       Yes      No        Yes          No      ~63/yr
+  2010-2019      M       Yes      Yes       Yes          Yes     ~67/yr
+  2010-2019      W       Yes      Yes       Yes          No      ~67/yr
+  2020           Both    Yes      Yes       Partial      Yes(M)  0 (COVID)
+  2021-2025      M       Yes      Yes       Yes          Yes     ~67/yr
+  2021-2025      W       Yes      Yes       Yes          No      ~67/yr
+
+  STRATEGY FOR MISSING FEATURES:
+    - Fill unavailable feature columns with NaN
+    - Add binary indicator columns (has_tree_features, has_massey_features, etc.)
+    - CatBoost handles NaN natively
+    - For neural networks: impute NaN → 0 after standardization; indicators
+      let the model learn to ignore imputed values
+
+  COVID 2020:
+    - Stage 1 models train normally on 2020 regular season
+    - Zero tournament games → zero Stage 2 rows for 2020
+    - No special handling required
+
+
+================================================================================
+5. DATA SPLITTING STRATEGY
+================================================================================
+
+  HOLDOUT (never seen during development):
+    2023, 2024, 2025 — both genders — ~402 tournament games
+    Used only for final pipeline validation
+
+  EXCLUDED:
+    2020 — no tournament games (COVID)
+
+  DEVELOPMENT POOL (non-holdout, non-2020):
+    Train:      M 1985-2017, W 1998-2017    ~3,100 games
+    Validation: M & W 2018, 2019            ~268 games
+    Test:       M & W 2021, 2022            ~268 games
+
+  TRAINING SEQUENCE:
+    1. Train on Train split; use Validation for early stopping / hyperparam selection
+    2. Select champion model by Validation Brier score
+    3. Retrain champion on Train+Validation; evaluate on Test (confirm no degradation)
+    4. Retrain on all dev data (Train+Val+Test); evaluate on Holdout (2023-2025)
+    5. If holdout OK: retrain on ALL data (including holdout) for 2026 inference
+
+
+================================================================================
+6. STAGE 2 MODEL CANDIDATES
+================================================================================
+
+  A. CatBoost (gradient boosted trees)
+     - Handles NaN natively; strong baseline; calibrated via log-loss
+     - Primary candidate
+
+  B. LightGBM
+     - Fast training; handles NaN; comparison to CatBoost
+
+  C. Neural Network (MLP or attention-based)
+     - Per CLAUDE.md specification for Stage 2
+     - Can learn complex feature interactions
+     - Must handle NaN via imputation + indicators
+
+  D. Logistic Regression (baseline)
+     - Features: cf_logit_diff, ncf_logit_diff, elo_diff_k25, seed_diff
+     - Interpretable sanity check
+
+  ENSEMBLE STRATEGY:
+    After training all candidates, evaluate a stacking ensemble (ridge regression
+    on held-out validation predictions).  Compare best single model vs. ensemble
+    on Test Brier score.
+
+  PRIMARY METRIC:
+    Brier score (MSE of probability predictions), matching Kaggle evaluation.
+
+
+================================================================================
+7. NEW MODULES TO BUILD
+================================================================================
+
+  A. src/features/massey.py
+     - compute_massey_aggregates(season, gender, data, day_num=133)
+     - Returns DataFrame: TeamID + aggregate columns
+     - Calls data.get_massey_snapshot() internally
+     - Returns empty/NaN for women (no women's Massey data)
+
+  B. src/features/season_summary.py
+     - compute_season_summary(season, gender, data)
+     - Returns DataFrame: TeamID + compact season stats
+     - Refactors logic from CompactFeatureBuilder in neural_collaborative_filtering.py
+     - Available for ALL seasons (compact results only)
+
+  C. src/features/stage2_dataset_builder.py  [PRIMARY DELIVERABLE]
+     - Stage2DatasetBuilder class
+     - build_dataset(data, seasons, genders) → DataFrame
+     - build_inference_matchups(data, season, gender, team_pairs) → DataFrame
+     - Saves to data/stage2_dataset.parquet
+
+  D. src/models/stage2_models.py  [LATER PHASE]
+     - Model wrappers: CatBoost, LightGBM, neural net, logistic regression
+     - Shared interface: fit(), predict_proba()
+     - Ensemble class
+
+
+================================================================================
+8. CONSTRUCTION ALGORITHM (PSEUDOCODE)
+================================================================================
+
+  for gender in ("M", "W"):
+      tournament_games = data.get_tourney_games(gender, detailed=False)
+      available_seasons = sorted(tournament_games.Season.unique())
+
+      for season in available_seasons:
+
+          # ---- Train Stage 1 models on regular season ----
+          cf_result  = train_collaborative_filtering(gender, season, data)
+          ncf_result = train_neural_collaborative_filtering(gender, season, data)
+          elo_calc, elo_terminal = compute_season_elo(season, gender, data)
+
+          # Conditional: tree ensembles (need detailed box scores)
+          has_detailed = (season >= DETAILED_MIN_SEASON[gender])
+          if has_detailed:
+              diff_model  = PointDiffModel();  diff_model.fit_season(season, data)
+              total_model = PointTotalModel(); total_model.fit_season(season, data)
+              tree_team_feats = diff_model.build_features(...)  # full season
+
+          # Compute contextual features
+          conf_feats     = compute_conference_features(season, gender, data)
+          compact_feats  = compute_season_summary(season, gender, data)
+          massey_feats   = compute_massey_aggregates(season, gender, data)
+          season_seeds   = data.get_seeds_with_numeric(gender)[season]
+
+          # ---- Build rows for this season's tournament games ----
+          for game in tournament_games[tournament_games.Season == season]:
+
+              team_a = min(game.WTeamID, game.LTeamID)
+              team_b = max(game.WTeamID, game.LTeamID)
+              target = 1 if game.WTeamID == team_a else 0
+
+              row = {
+                  "Season": season,  "DayNum": game.DayNum,
+                  "TeamA": team_a,   "TeamB": team_b,
+                  "target_a_wins": target,
+                  "ctx_gender": 0 if gender == "M" else 1,
+              }
+
+              # Attach all feature groups
+              row.update(cf_features(cf_result, team_a, team_b))
+              row.update(ncf_features(ncf_result, team_a, team_b))
+              row.update(elo_features(elo_terminal, team_a, team_b))
+              row.update(seed_features(season_seeds, team_a, team_b))
+              row.update(conference_features(conf_feats, team_a, team_b))
+              row.update(compact_summary_features(compact_feats, team_a, team_b))
+
+              if has_detailed:
+                  row.update(tree_matchup_features(diff_model, total_model, team_a, team_b))
+                  row.update(tree_team_features(tree_team_feats, team_a, team_b))
+                  row["has_tree_features"] = 1
+              else:
+                  # NaN for all tree feature columns
+                  row["has_tree_features"] = 0
+
+              row.update(massey_features_if_available(massey_feats, team_a, team_b))
+
+              all_rows.append(row)
+
+  df = pd.DataFrame(all_rows)
+  df.to_parquet("data/stage2_dataset.parquet", index=False)
+
+
+================================================================================
+9. DATA LEAKAGE SAFEGUARDS
+================================================================================
+
+  1. Stage 1 models trained ONLY on DayNum ≤ 132 for the same season
+  2. ELO uses terminal ratings — no tournament updates
+  3. Conference features use only pre-NCAA-tournament data (DayNum ≤ 133)
+  4. Massey ordinals filtered to RankingDayNum ≤ 133
+  5. Seeds are legitimate (known before tournament starts)
+  6. No cross-season leakage in per-season Stage 1 models
+  7. Holdout season Stage 1 models trained independently from scratch
+
+  VALIDATION CHECKS:
+    - Assert all feature DayNum ≤ 133 for tournament rows
+    - Assert holdout Stage 1 models trained from scratch
+    - Assert no tournament DayNum appears in any Stage 1 training window
+
+
+================================================================================
+10. 2026 INFERENCE
+================================================================================
+
+  1. Train Stage 1 models on 2026 regular season (both genders)
+  2. Retrain champion Stage 2 on ALL historical tournament data
+  3. For each of 132,133 matchups in submission template:
+     - Compute all features using 2026 Stage 1 outputs
+     - Predict P(TeamA beats TeamB)
+  4. Clamp predictions to [0.001, 0.999]
+  5. Write submission CSV
+
+  NOTE: Most matchups will never occur (e.g., two 16-seeds from different
+  regions).  Seed-based and ELO features ensure reasonable predictions for
+  hypothetical matchups.
+
+
+================================================================================
+11. VERIFICATION PLAN
+================================================================================
+
+  After building the dataset:
+    1. Row count: ~4,200 rows (2,585 men + 1,717 women - COVID)
+    2. No NaN in target_a_wins
+    3. ELO, CF, NCF features non-NaN for all rows
+    4. Tree/Massey NaN only for expected seasons
+    5. All tournament teams have seeds
+    6. Antisymmetry: cf_prob_a_wins + cf_prob_b_wins ≈ 1
+    7. Baseline: logistic regression on seed_diff → Brier ~0.20-0.22
+
+
+================================================================================
+12. IMPLEMENTATION ORDER
+================================================================================
+
+  1. src/features/massey.py              — Massey ordinal aggregates (NEW)
+  2. src/features/season_summary.py      — compact season summary (NEW)
+  3. src/features/stage2_dataset_builder.py — dataset builder (NEW, PRIMARY)
+  4. Run builder → data/stage2_dataset.parquet
+  5. Stage 2 model development (later phase)
+
+  Key existing files to integrate:
+    - src/data_loading.py                   — MarchMadnessData
+    - src/models/collaborative_filtering.py — train_collaborative_filtering()
+    - src/models/neural_collaborative_filtering.py — train_neural_collaborative_filtering()
+    - src/models/tree_ensembles.py          — PointDiffModel, PointTotalModel
+    - src/features/elo.py                   — compute_season_elo()
+    - src/features/conference_features.py   — compute_conference_features()
+
+
+================================================================================
+END OF DOCUMENT
+================================================================================

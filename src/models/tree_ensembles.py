@@ -577,6 +577,7 @@ class _CatBoostSeasonModelBase:
         "random_seed": 42,
         "verbose": 0,
         "allow_writing_files": False,
+        "thread_count": 4,
     }
 
     _PARAM_GRID: dict[str, list] = {

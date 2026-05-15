@@ -1,0 +1,28 @@
+Native Feature Importance (MDI) — xgboost
+============================================================
+Rank  Feature                                             Importance
+--------------------------------------------------------------------
+1     ncf_logit_diff                                        0.298860
+2     ncf_pd_predicted_diff_reverse                         0.147230
+3     ncf_pd_predicted_diff                                 0.135311
+4     elo_diff_k15                                          0.048840
+5     seed_diff                                             0.037146
+6     elo_win_prob_k25                                      0.026208
+7     elo_diff_k25                                          0.026153
+8     elo_win_prob_k35                                      0.025168
+9     elo_win_prob_k15                                      0.023847
+10    diff_ss_pythagorean_wp                                0.022734
+11    tree_pred_point_diff                                  0.021822
+12    elo_diff_k35                                          0.019496
+13    diff_ss_sos_win_rate                                  0.016348
+14    diff_conf_close_game_win_rate                         0.016149
+15    diff_pom_rank                                         0.015587
+16    ctx_gender                                            0.015330
+17    A_ss_margin_avg                                       0.015199
+18    diff_conf_reg_season_margin_avg                       0.014752
+19    B_ss_margin_avg                                       0.013214
+20    diff_ss_margin_avg                                    0.013173
+21    B_ss_score_std                                        0.012565
+22    A_ss_score_std                                        0.012199
+23    cf_logit_diff                                         0.012107
+24    diff_ss_win_rate                                      0.010564

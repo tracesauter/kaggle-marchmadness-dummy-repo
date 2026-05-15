@@ -1,0 +1,28 @@
+SHAP Feature Importance (mean |SHAP|) — xgboost_test
+============================================================
+Rank  Feature                                            Mean |SHAP|
+--------------------------------------------------------------------
+1     ncf_pd_predicted_diff_reverse                         0.363917
+2     ncf_pd_predicted_diff                                 0.363638
+3     ncf_logit_diff                                        0.311166
+4     elo_diff_k35                                          0.089995
+5     elo_diff_k15                                          0.068392
+6     seed_diff                                             0.066663
+7     diff_conf_close_game_win_rate                         0.065549
+8     diff_ss_sos_win_rate                                  0.056024
+9     A_ss_margin_avg                                       0.049891
+10    elo_diff_k25                                          0.041576
+11    tree_pred_point_diff                                  0.039228
+12    cf_logit_diff                                         0.038999
+13    B_ss_margin_avg                                       0.038510
+14    diff_ss_pythagorean_wp                                0.034608
+15    elo_win_prob_k15                                      0.022320
+16    A_ss_score_std                                        0.019916
+17    diff_pom_rank                                         0.019314
+18    elo_win_prob_k35                                      0.018888
+19    elo_win_prob_k25                                      0.016049
+20    diff_conf_reg_season_margin_avg                       0.014441
+21    diff_ss_margin_avg                                    0.013011
+22    B_ss_score_std                                        0.012131
+23    ctx_gender                                            0.006358
+24    diff_ss_win_rate                                      0.005618

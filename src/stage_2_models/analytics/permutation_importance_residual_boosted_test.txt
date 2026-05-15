@@ -1,0 +1,28 @@
+Permutation Importance (neg Brier, n_repeats=10) — residual_boosted_test
+========================================================================
+Rank  Feature                                                 Mean       Std
+----------------------------------------------------------------------------
+1     elo_diff_k25                                        0.202100  0.017858
+2     elo_win_prob_k35                                    0.058998  0.011916
+3     elo_win_prob_k15                                    0.027920  0.008468
+4     elo_diff_k35                                        0.026509  0.010145
+5     elo_win_prob_k25                                    0.015258  0.007605
+6     diff_conf_reg_season_margin_avg                     0.014886  0.006093
+7     diff_ss_win_rate                                    0.013087  0.004520
+8     A_ss_margin_avg                                     0.009144  0.004750
+9     diff_ss_margin_avg                                  0.008912  0.007366
+10    elo_diff_k15                                        0.006745  0.003729
+11    ncf_logit_diff                                      0.003162  0.003062
+12    ncf_pd_predicted_diff_reverse                       0.001761  0.002879
+13    ncf_pd_predicted_diff                               0.001675  0.003012
+14    seed_diff                                           0.000959  0.002402
+15    diff_ss_pythagorean_wp                              0.000887  0.000792
+16    cf_logit_diff                                       0.000522  0.001000
+17    diff_pom_rank                                       0.000455  0.000290
+18    B_ss_score_std                                      0.000229  0.000191
+19    ctx_gender                                          0.000002  0.000001
+20    A_ss_score_std                                     -0.000245  0.000259
+21    diff_ss_sos_win_rate                               -0.000273  0.000447
+22    diff_conf_close_game_win_rate                      -0.000443  0.001074
+23    tree_pred_point_diff                               -0.000684  0.000864
+24    B_ss_margin_avg                                    -0.001290  0.003351

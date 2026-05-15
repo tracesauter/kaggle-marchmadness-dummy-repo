@@ -1,0 +1,22 @@
+HOLDOUT EVALUATION RESULTS
+==========================================================================================
+
+Model                              Split                    Brier    Log Loss  Accuracy
+---------------------------------------------------------------------------------------
+franken_normal_mlp                 in_sample             0.166180         nan    0.7471
+franken_normal_mlp                 holdout_2024          0.157293    0.461491    0.7463
+franken_normal_mlp                 holdout_2025          0.126078         nan    0.8060
+franken_normal_mlp                 holdout_2024_aug      0.157353    0.461966    0.7463
+franken_normal_mlp                 holdout_2025_aug      0.125261         nan    0.7985
+unconstrained_quantile_mlp         in_sample             0.167454    0.500506    0.7459
+unconstrained_quantile_mlp         holdout_2024          0.159312    0.477470    0.7537
+unconstrained_quantile_mlp         holdout_2025          0.128232    0.405151    0.7985
+unconstrained_quantile_mlp         holdout_2024_aug      0.158965    0.476741    0.7463
+unconstrained_quantile_mlp         holdout_2025_aug      0.128077    0.404643    0.7985
+fuzzy_classifier_m2                in_sample             0.166421    0.494136    0.7462
+fuzzy_classifier_m2                holdout_2024          0.157791    0.469871    0.7388
+fuzzy_classifier_m2                holdout_2025          0.127143    0.395020    0.8060
+fuzzy_classifier_m2                holdout_2024_aug      0.157571    0.469359    0.7463
+fuzzy_classifier_m2                holdout_2025_aug      0.127364    0.395603    0.8060
+mlp_ensemble                       holdout_2024_aug      0.157641    0.468760    0.7463
+mlp_ensemble                       holdout_2025_aug      0.126485    0.394040    0.7985
